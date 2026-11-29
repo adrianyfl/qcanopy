@@ -58,7 +58,7 @@ namespace qcanopy {
         return *this;
     }
 
-    Simulator::Simulator(bool allow_gpu) {
+    Simulator::Simulator(bool allow_gpu, int gpu_qbits_threshold): gpu_qbits_threshold_(gpu_qbits_threshold) {
 #ifdef QCANOPY_HAS_CUDA
         use_gpu_ = allow_gpu && cuda::device_available();
 #else
