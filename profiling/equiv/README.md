@@ -21,6 +21,26 @@ results directory, `profiling/equiv/results/<host>-<date>/`. It stops early if t
 an NVIDIA GPU but CMake did not find `nvcc`; set `CUDACXX=/usr/local/cuda/bin/nvcc`, delete
 `build-profiling/`, and rerun.
 
+**On Windows, or without a local toolchain,** run it in Docker with GPU passthrough
+(Docker Desktop on WSL2 supports `--gpus all`). The build directory lives in a Docker
+volume because compiling on a Windows-mounted folder is slow:
+
+```sh
+docker build -t qcanopy-equiv-bench - <<'EOF'
+FROM nvidia/cuda:13.0.0-devel-ubuntu24.04
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      cmake g++ make python3 python3-matplotlib git ca-certificates && rm -rf /var/lib/apt/lists/* \
+ && git config --system --add safe.directory '*'
+EOF
+MSYS_NO_PATHCONV=1 docker run --rm --gpus all --hostname "$(hostname)" \
+  -v "$PWD:/work" -v qcanopy-build-profiling:/work/build-profiling -w /work \
+  qcanopy-equiv-bench profiling/equiv/run.sh --quick
+```
+
+`--hostname` keeps the results directory named after the machine rather than the
+container. On a Windows checkout, `env.txt` counts files with CRLF line endings as
+uncommitted changes; the code is the same.
+
 **Before the full run:**
 
 - **Budget a few hours.** Each sweep stops growing once a single run would exceed
@@ -93,4 +113,4 @@ To re-run the analysis: `python3 profiling/equiv/analyze.py profiling/equiv/resu
 | `run.sh` | Build, record the machine, run tests and all experiments, write the report |
 | `bench.cpp` | The `qcanopy_bench` testbench (`--help` lists the options) |
 | `analyze.py` | CSV → `report.md` (standard library only; plots if matplotlib is installed) |
-| `results/` | Published runs, one directory each |
+| `results/` | Published runs, one directory each; [index and summaries](results/README.md) |

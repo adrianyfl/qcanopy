@@ -1,0 +1,13 @@
+key,value
+bench_version,1
+quick,0
+built_with_cuda,1
+gpu_available,1
+max_qubits,24
+max_state_bytes,8149346304
+threads,16
+seeds,200
+budget,60
+config_budget,30
+seed,20261128
+tol,1e-09

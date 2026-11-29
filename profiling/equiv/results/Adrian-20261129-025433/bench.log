@@ -1,0 +1,526 @@
+[02:54:56] === selftest ===
+[02:54:56] selftest passed
+[02:54:56] === selftest finished in 0.0995049s ===
+[02:54:56] === e1 ===
+[02:54:56] e1 n=2 gates=100 max|diff|=3.43318e-16 cpu 1.473e-06s gpu 0.00254711s
+[02:54:56] e1 n=2 gates=1000 max|diff|=1.89064e-15 cpu 7.725e-06s gpu 0.00557357s
+[02:54:56] e1 n=4 gates=100 max|diff|=2.98937e-16 cpu 2.715e-06s gpu 0.0013404s
+[02:54:56] e1 n=4 gates=1000 max|diff|=8.06824e-16 cpu 2.3726e-05s gpu 0.00613706s
+[02:54:56] e1 n=6 gates=100 max|diff|=1.68831e-16 cpu 9.479e-06s gpu 0.00132789s
+[02:54:56] e1 n=6 gates=1000 max|diff|=5.69497e-16 cpu 8.5824e-05s gpu 0.00609841s
+[02:54:56] e1 n=8 gates=100 max|diff|=8.88612e-17 cpu 3.4196e-05s gpu 0.0013348s
+[02:54:56] e1 n=8 gates=1000 max|diff|=3.25481e-16 cpu 0.000337435s gpu 0.006421s
+[02:54:56] e1 n=10 gates=100 max|diff|=6.48146e-17 cpu 0.000131812s gpu 0.00149665s
+[02:54:56] e1 n=10 gates=1000 max|diff|=1.52182e-16 cpu 0.00138717s gpu 0.00719706s
+[02:54:56] e1 n=12 gates=100 max|diff|=3.29141e-17 cpu 0.000515427s gpu 0.00313496s
+[02:54:56] e1 n=12 gates=1000 max|diff|=8.28694e-17 cpu 0.005576s gpu 0.00735551s
+[02:54:56] e1 n=14 gates=100 max|diff|=1.6457e-17 cpu 0.00212613s gpu 0.00140235s
+[02:54:56] e1 n=14 gates=1000 max|diff|=5.15082e-17 cpu 0.0218356s gpu 0.00846368s
+[02:54:56] e1 n=16 gates=100 max|diff|=8.05016e-18 cpu 0.00966182s gpu 0.00299481s
+[02:54:56] e1 n=16 gates=1000 max|diff|=2.56028e-17 cpu 0.0878812s gpu 0.00965804s
+[02:54:57] e1 n=18 gates=100 max|diff|=4.14982e-18 cpu 0.0357976s gpu 0.00527782s
+[02:54:57] e1 n=18 gates=1000 max|diff|=1.41217e-17 cpu 0.352711s gpu 0.0229652s
+[02:54:57] e1 n=20 gates=100 max|diff|=2.38663e-18 cpu 0.146815s gpu 0.0177254s
+[02:54:59] e1 n=20 gates=1000 max|diff|=7.52589e-18 cpu 1.48635s gpu 0.0799718s
+[02:55:00] e1 n=22 gates=100 max|diff|=1.15763e-18 cpu 0.804728s gpu 0.0992715s
+[02:55:07] e1 n=22 gates=1000 max|diff|=3.80438e-18 cpu 6.5115s gpu 0.605709s
+[02:55:11] e1 n=24 gates=100 max|diff|=7.15594e-19 cpu 2.87507s gpu 0.559336s
+[02:55:41] e1 n=24 gates=1000 max|diff|=1.87791e-18 cpu 26.834s gpu 1.8684s
+[02:55:41] === e1 finished in 44.3976s ===
+[02:55:41] === e2 ===
+[02:55:41] e2 cpu transform gates=100 n=4 done
+[02:55:41] e2 cpu transform gates=100 n=8 done
+[02:55:52] e2 cpu transform gates=100 n=12 done
+[02:55:52] e2 cpu transform gates=100 n=16 done
+[02:55:56] e2 cpu transform gates=100 n=20 done
+[02:56:08] e2 cpu transform gates=100 n=24 done
+[02:56:08] e2 cpu transform gates=1000 n=4 done
+[02:56:08] e2 cpu transform gates=1000 n=8 done
+[02:57:54] e2 cpu transform gates=1000 n=12 done
+[02:57:57] e2 cpu transform gates=1000 n=16 done
+[02:58:32] e2 cpu transform gates=1000 n=20 done
+[03:00:17] e2 cpu transform gates=1000 n=24 done
+[03:00:18] e2 cpu transform gates=10000 n=4 done
+[03:00:21] e2 cpu transform gates=10000 n=8 done
+[03:00:23] e2 cpu transform gates=10000 n=12 done
+[03:00:44] e2 cpu transform gates=10000 n=16 done
+[03:01:43] e2 cpu transform gates=10000 n=20 done
+[03:01:43] e2 cpu transform gates=10000 n=24 done
+[03:01:43] e2 cpu normalized gates=100 n=4 done
+[03:01:43] e2 cpu normalized gates=100 n=8 done
+[03:01:53] e2 cpu normalized gates=100 n=12 done
+[03:01:53] e2 cpu normalized gates=100 n=16 done
+[03:01:56] e2 cpu normalized gates=100 n=20 done
+[03:02:12] e2 cpu normalized gates=100 n=24 done
+[03:02:12] e2 cpu normalized gates=1000 n=4 done
+[03:02:12] e2 cpu normalized gates=1000 n=8 done
+[03:03:49] e2 cpu normalized gates=1000 n=12 done
+[03:03:51] e2 cpu normalized gates=1000 n=16 done
+[03:04:23] e2 cpu normalized gates=1000 n=20 done
+[03:05:59] e2 cpu normalized gates=1000 n=24 done
+[03:05:59] e2 cpu normalized gates=10000 n=4 done
+[03:06:02] e2 cpu normalized gates=10000 n=8 done
+[03:06:03] e2 cpu normalized gates=10000 n=12 done
+[03:06:22] e2 cpu normalized gates=10000 n=16 done
+[03:07:15] e2 cpu normalized gates=10000 n=20 done
+[03:07:15] e2 cpu normalized gates=10000 n=24 done
+[03:07:15] e2 gpu transform gates=100 n=4 done
+[03:07:15] e2 gpu transform gates=100 n=8 done
+[03:07:17] e2 gpu transform gates=100 n=12 done
+[03:07:17] e2 gpu transform gates=100 n=16 done
+[03:07:17] e2 gpu transform gates=100 n=20 done
+[03:07:26] e2 gpu transform gates=100 n=24 done
+[03:07:26] e2 gpu transform gates=1000 n=4 done
+[03:07:27] e2 gpu transform gates=1000 n=8 done
+[03:07:33] e2 gpu transform gates=1000 n=12 done
+[03:07:33] e2 gpu transform gates=1000 n=16 done
+[03:07:35] e2 gpu transform gates=1000 n=20 done
+[03:08:11] e2 gpu transform gates=1000 n=24 done
+[03:08:13] e2 gpu transform gates=10000 n=4 done
+[03:08:14] e2 gpu transform gates=10000 n=8 done
+[03:09:07] e2 gpu transform gates=10000 n=12 done
+[03:09:09] e2 gpu transform gates=10000 n=16 done
+[03:09:25] e2 gpu transform gates=10000 n=20 done
+[03:10:17] e2 gpu transform gates=10000 n=24 done
+[03:10:17] e2 gpu normalized gates=100 n=4 done
+[03:10:17] e2 gpu normalized gates=100 n=8 done
+[03:10:18] e2 gpu normalized gates=100 n=12 done
+[03:10:18] e2 gpu normalized gates=100 n=16 done
+[03:10:18] e2 gpu normalized gates=100 n=20 done
+[03:10:27] e2 gpu normalized gates=100 n=24 done
+[03:10:27] e2 gpu normalized gates=1000 n=4 done
+[03:10:27] e2 gpu normalized gates=1000 n=8 done
+[03:10:33] e2 gpu normalized gates=1000 n=12 done
+[03:10:33] e2 gpu normalized gates=1000 n=16 done
+[03:10:35] e2 gpu normalized gates=1000 n=20 done
+[03:11:08] e2 gpu normalized gates=1000 n=24 done
+[03:11:09] e2 gpu normalized gates=10000 n=4 done
+[03:11:10] e2 gpu normalized gates=10000 n=8 done
+[03:11:58] e2 gpu normalized gates=10000 n=12 done
+[03:12:00] e2 gpu normalized gates=10000 n=16 done
+[03:12:14] e2 gpu normalized gates=10000 n=20 done
+[03:13:00] e2 gpu normalized gates=10000 n=24 done
+[03:13:00] === e2 finished in 1039.46s ===
+[03:13:00] === e3 ===
+[03:13:05] e3 n=4 instance=0 done
+[03:13:09] e3 n=4 instance=1 done
+[03:13:14] e3 n=4 instance=2 done
+[03:13:19] e3 n=6 instance=0 done
+[03:13:24] e3 n=6 instance=1 done
+[03:13:30] e3 n=6 instance=2 done
+[03:13:37] e3 n=8 instance=0 done
+[03:13:44] e3 n=8 instance=1 done
+[03:13:51] e3 n=8 instance=2 done
+[03:14:55] e3 n=10 instance=0 done
+[03:15:59] e3 n=10 instance=1 done
+[03:17:02] e3 n=10 instance=2 done
+[03:17:26] e3 n=12 instance=0 done
+[03:17:50] e3 n=12 instance=1 done
+[03:18:14] e3 n=12 instance=2 done
+[03:19:34] e3 n=14 instance=0 done
+[03:20:55] e3 n=14 instance=1 done
+[03:22:15] e3 n=14 instance=2 done
+[03:27:00] e3 n=16 instance=0 done
+[03:31:44] e3 n=16 instance=1 done
+[03:36:31] e3 n=16 instance=2 done
+[03:36:31] === e3 finished in 1411.19s ===
+[03:36:31] === e3b ===
+[03:36:33] e3b n=8 done
+[03:36:38] e3b n=12 done
+[03:36:38] === e3b finished in 6.37667s ===
+[03:36:38] === e4 ===
+[03:36:38] e4 cpu haar k=1 gates=100 n=2 1.3947e-05s
+[03:36:38] e4 cpu haar k=1 gates=100 n=4 4.9336e-05s
+[03:36:38] e4 cpu haar k=1 gates=100 n=6 2.9298e-05s
+[03:36:38] e4 cpu haar k=1 gates=100 n=8 8.9524e-05s
+[03:36:38] e4 cpu haar k=1 gates=100 n=10 0.000354491s
+[03:36:38] e4 cpu haar k=1 gates=100 n=12 0.00137128s
+[03:36:38] e4 cpu haar k=1 gates=100 n=14 0.00547418s
+[03:36:38] e4 cpu haar k=1 gates=100 n=16 0.0208283s
+[03:36:38] e4 cpu haar k=1 gates=100 n=18 0.0943113s
+[03:36:39] e4 cpu haar k=1 gates=100 n=20 0.373108s
+[03:36:44] e4 cpu haar k=1 gates=100 n=22 1.57527s
+[03:37:03] e4 cpu haar k=1 gates=100 n=24 6.40701s
+[03:37:03] e4 cpu haar k=4 gates=100 n=2 3.3595e-05s
+[03:37:03] e4 cpu haar k=4 gates=100 n=4 3.069e-05s
+[03:37:03] e4 cpu haar k=4 gates=100 n=6 0.000127749s
+[03:37:03] e4 cpu haar k=4 gates=100 n=8 0.00035407s
+[03:37:03] e4 cpu haar k=4 gates=100 n=10 0.00138433s
+[03:37:03] e4 cpu haar k=4 gates=100 n=12 0.00527161s
+[03:37:03] e4 cpu haar k=4 gates=100 n=14 0.0215253s
+[03:37:03] e4 cpu haar k=4 gates=100 n=16 0.0800322s
+[03:37:04] e4 cpu haar k=4 gates=100 n=18 0.353075s
+[03:37:08] e4 cpu haar k=4 gates=100 n=20 1.40554s
+[03:37:26] e4 cpu haar k=4 gates=100 n=22 5.98694s
+[03:37:52] e4 cpu haar k=4 gates=100 n=24 25.2958s
+[03:37:52] e4 cpu haar k=16 gates=100 n=2 6.5949e-05s
+[03:37:52] e4 cpu haar k=16 gates=100 n=4 9.3662e-05s
+[03:37:52] e4 cpu haar k=16 gates=100 n=6 0.00035461s
+[03:37:52] e4 cpu haar k=16 gates=100 n=8 0.00134271s
+[03:37:52] e4 cpu haar k=16 gates=100 n=10 0.00551443s
+[03:37:52] e4 cpu haar k=16 gates=100 n=12 0.0209179s
+[03:37:52] e4 cpu haar k=16 gates=100 n=14 0.0845185s
+[03:37:53] e4 cpu haar k=16 gates=100 n=16 0.31873s
+[03:37:57] e4 cpu haar k=16 gates=100 n=18 1.45688s
+[03:38:14] e4 cpu haar k=16 gates=100 n=20 5.51506s
+[03:38:37] e4 cpu haar k=16 gates=100 n=22 23.5629s
+[03:38:37] e4 cpu product k=4 gates=100 n=2 2.592e-05s
+[03:38:37] e4 cpu product k=4 gates=100 n=4 3.1712e-05s
+[03:38:37] e4 cpu product k=4 gates=100 n=6 0.000105685s
+[03:38:37] e4 cpu product k=4 gates=100 n=8 0.00037593s
+[03:38:37] e4 cpu product k=4 gates=100 n=10 0.00129956s
+[03:38:37] e4 cpu product k=4 gates=100 n=12 0.0054133s
+[03:38:37] e4 cpu product k=4 gates=100 n=14 0.0199755s
+[03:38:38] e4 cpu product k=4 gates=100 n=16 0.0756845s
+[03:38:39] e4 cpu product k=4 gates=100 n=18 0.328646s
+[03:38:42] e4 cpu product k=4 gates=100 n=20 1.31752s
+[03:38:59] e4 cpu product k=4 gates=100 n=22 5.59828s
+[03:39:24] e4 cpu product k=4 gates=100 n=24 24.2943s
+[03:39:24] e4 cpu choi k=1 gates=100 n=2 3.4054e-05s
+[03:39:24] e4 cpu choi k=1 gates=100 n=4 0.000100651s
+[03:39:24] e4 cpu choi k=1 gates=100 n=6 0.00132351s
+[03:39:24] e4 cpu choi k=1 gates=100 n=8 0.0197137s
+[03:39:25] e4 cpu choi k=1 gates=100 n=10 0.317138s
+[03:39:42] e4 cpu choi k=1 gates=100 n=12 5.82627s
+[03:39:42] e4 cpu haar k=16 (nonequivalent) gates=100 n=2 2.5981e-05s
+[03:39:42] e4 cpu haar k=16 (nonequivalent) gates=100 n=4 2.4707e-05s
+[03:39:42] e4 cpu haar k=16 (nonequivalent) gates=100 n=6 6.7261e-05s
+[03:39:42] e4 cpu haar k=16 (nonequivalent) gates=100 n=8 0.000179179s
+[03:39:42] e4 cpu haar k=16 (nonequivalent) gates=100 n=10 0.000808504s
+[03:39:42] e4 cpu haar k=16 (nonequivalent) gates=100 n=12 0.00298847s
+[03:39:42] e4 cpu haar k=16 (nonequivalent) gates=100 n=14 0.011468s
+[03:39:42] e4 cpu haar k=16 (nonequivalent) gates=100 n=16 0.0444085s
+[03:39:43] e4 cpu haar k=16 (nonequivalent) gates=100 n=18 0.191452s
+[03:39:45] e4 cpu haar k=16 (nonequivalent) gates=100 n=20 0.781827s
+[03:39:55] e4 cpu haar k=16 (nonequivalent) gates=100 n=22 3.3467s
+[03:40:14] e4 cpu haar k=16 (nonequivalent) gates=100 n=24 19.3461s
+[03:40:14] e4 cpu haar k=1 gates=1000 n=2 0.000241907s
+[03:40:14] e4 cpu haar k=1 gates=1000 n=4 0.000159439s
+[03:40:14] e4 cpu haar k=1 gates=1000 n=6 0.000223302s
+[03:40:14] e4 cpu haar k=1 gates=1000 n=8 0.000790736s
+[03:40:14] e4 cpu haar k=1 gates=1000 n=10 0.00280432s
+[03:40:14] e4 cpu haar k=1 gates=1000 n=12 0.0117376s
+[03:40:15] e4 cpu haar k=1 gates=1000 n=14 0.0459438s
+[03:40:15] e4 cpu haar k=1 gates=1000 n=16 0.18095s
+[03:40:17] e4 cpu haar k=1 gates=1000 n=18 0.757642s
+[03:40:27] e4 cpu haar k=1 gates=1000 n=20 3.14823s
+[03:40:40] e4 cpu haar k=1 gates=1000 n=22 13.342s
+[03:41:33] e4 cpu haar k=1 gates=1000 n=24 53.0211s
+[03:41:33] e4 cpu haar k=4 gates=1000 n=2 0.000179628s
+[03:41:33] e4 cpu haar k=4 gates=1000 n=4 0.000246718s
+[03:41:33] e4 cpu haar k=4 gates=1000 n=6 0.000795039s
+[03:41:33] e4 cpu haar k=4 gates=1000 n=8 0.00281657s
+[03:41:33] e4 cpu haar k=4 gates=1000 n=10 0.0114519s
+[03:41:33] e4 cpu haar k=4 gates=1000 n=12 0.0446973s
+[03:41:34] e4 cpu haar k=4 gates=1000 n=14 0.180387s
+[03:41:36] e4 cpu haar k=4 gates=1000 n=16 0.736135s
+[03:41:45] e4 cpu haar k=4 gates=1000 n=18 2.94184s
+[03:41:57] e4 cpu haar k=4 gates=1000 n=20 12.0169s
+[03:42:49] e4 cpu haar k=4 gates=1000 n=22 51.7995s
+[03:42:49] e4 cpu haar k=16 gates=1000 n=2 0.000539152s
+[03:42:49] e4 cpu haar k=16 gates=1000 n=4 0.000795608s
+[03:42:49] e4 cpu haar k=16 gates=1000 n=6 0.0029373s
+[03:42:49] e4 cpu haar k=16 gates=1000 n=8 0.0111901s
+[03:42:49] e4 cpu haar k=16 gates=1000 n=10 0.04513s
+[03:42:49] e4 cpu haar k=16 gates=1000 n=12 0.180417s
+[03:42:52] e4 cpu haar k=16 gates=1000 n=14 0.747524s
+[03:43:00] e4 cpu haar k=16 gates=1000 n=16 2.89718s
+[03:43:12] e4 cpu haar k=16 gates=1000 n=18 11.7223s
+[03:44:00] e4 cpu haar k=16 gates=1000 n=20 47.6377s
+[03:44:00] e4 cpu product k=4 gates=1000 n=2 0.00027383s
+[03:44:00] e4 cpu product k=4 gates=1000 n=4 0.000231728s
+[03:44:00] e4 cpu product k=4 gates=1000 n=6 0.000855815s
+[03:44:00] e4 cpu product k=4 gates=1000 n=8 0.0029658s
+[03:44:00] e4 cpu product k=4 gates=1000 n=10 0.0113144s
+[03:44:00] e4 cpu product k=4 gates=1000 n=12 0.0494933s
+[03:44:00] e4 cpu product k=4 gates=1000 n=14 0.181375s
+[03:44:03] e4 cpu product k=4 gates=1000 n=16 0.734302s
+[03:44:11] e4 cpu product k=4 gates=1000 n=18 2.92802s
+[03:44:23] e4 cpu product k=4 gates=1000 n=20 11.8876s
+[03:45:15] e4 cpu product k=4 gates=1000 n=22 51.5147s
+[03:45:15] e4 cpu choi k=1 gates=1000 n=2 0.000331089s
+[03:45:15] e4 cpu choi k=1 gates=1000 n=4 0.00104136s
+[03:45:15] e4 cpu choi k=1 gates=1000 n=6 0.0113229s
+[03:45:15] e4 cpu choi k=1 gates=1000 n=8 0.180439s
+[03:45:24] e4 cpu choi k=1 gates=1000 n=10 3.01078s
+[03:46:17] e4 cpu choi k=1 gates=1000 n=12 52.8623s
+[03:46:17] e4 cpu haar k=16 (nonequivalent) gates=1000 n=2 0.00019626s
+[03:46:17] e4 cpu haar k=16 (nonequivalent) gates=1000 n=4 0.000105924s
+[03:46:17] e4 cpu haar k=16 (nonequivalent) gates=1000 n=6 0.000269752s
+[03:46:17] e4 cpu haar k=16 (nonequivalent) gates=1000 n=8 0.00083345s
+[03:46:17] e4 cpu haar k=16 (nonequivalent) gates=1000 n=10 0.00319853s
+[03:46:17] e4 cpu haar k=16 (nonequivalent) gates=1000 n=12 0.0128401s
+[03:46:17] e4 cpu haar k=16 (nonequivalent) gates=1000 n=14 0.0518647s
+[03:46:18] e4 cpu haar k=16 (nonequivalent) gates=1000 n=16 0.203529s
+[03:46:20] e4 cpu haar k=16 (nonequivalent) gates=1000 n=18 0.854968s
+[03:46:31] e4 cpu haar k=16 (nonequivalent) gates=1000 n=20 3.45264s
+[03:46:46] e4 cpu haar k=16 (nonequivalent) gates=1000 n=22 14.8483s
+[03:47:47] e4 cpu haar k=16 (nonequivalent) gates=1000 n=24 60.8247s
+[03:47:47] e4 cpu haar k=1 gates=10000 n=2 0.00261603s
+[03:47:47] e4 cpu haar k=1 gates=10000 n=4 0.0011377s
+[03:47:47] e4 cpu haar k=1 gates=10000 n=6 0.00242027s
+[03:47:47] e4 cpu haar k=1 gates=10000 n=8 0.00774851s
+[03:47:47] e4 cpu haar k=1 gates=10000 n=10 0.0291102s
+[03:47:47] e4 cpu haar k=1 gates=10000 n=12 0.112559s
+[03:47:49] e4 cpu haar k=1 gates=10000 n=14 0.454988s
+[03:47:54] e4 cpu haar k=1 gates=10000 n=16 1.83674s
+[03:48:16] e4 cpu haar k=1 gates=10000 n=18 7.31273s
+[03:48:46] e4 cpu haar k=1 gates=10000 n=20 29.8s
+[03:48:46] e4 cpu haar k=4 gates=10000 n=2 0.00326776s
+[03:48:46] e4 cpu haar k=4 gates=10000 n=4 0.00296153s
+[03:48:46] e4 cpu haar k=4 gates=10000 n=6 0.00789762s
+[03:48:46] e4 cpu haar k=4 gates=10000 n=8 0.0304859s
+[03:48:46] e4 cpu haar k=4 gates=10000 n=10 0.114478s
+[03:48:47] e4 cpu haar k=4 gates=10000 n=12 0.457416s
+[03:48:53] e4 cpu haar k=4 gates=10000 n=14 1.86297s
+[03:49:15] e4 cpu haar k=4 gates=10000 n=16 7.21436s
+[03:49:44] e4 cpu haar k=4 gates=10000 n=18 29.1103s
+[03:49:44] e4 cpu haar k=16 gates=10000 n=2 0.00481717s
+[03:49:44] e4 cpu haar k=16 gates=10000 n=4 0.00871637s
+[03:49:44] e4 cpu haar k=16 gates=10000 n=6 0.0300281s
+[03:49:44] e4 cpu haar k=16 gates=10000 n=8 0.114936s
+[03:49:46] e4 cpu haar k=16 gates=10000 n=10 0.463328s
+[03:49:51] e4 cpu haar k=16 gates=10000 n=12 1.80959s
+[03:50:14] e4 cpu haar k=16 gates=10000 n=14 8.21733s
+[03:50:45] e4 cpu haar k=16 gates=10000 n=16 30.9432s
+[03:50:45] e4 cpu product k=4 gates=10000 n=2 0.00150714s
+[03:50:45] e4 cpu product k=4 gates=10000 n=4 0.00250169s
+[03:50:45] e4 cpu product k=4 gates=10000 n=6 0.00791354s
+[03:50:45] e4 cpu product k=4 gates=10000 n=8 0.0289624s
+[03:50:45] e4 cpu product k=4 gates=10000 n=10 0.112669s
+[03:50:47] e4 cpu product k=4 gates=10000 n=12 0.450961s
+[03:50:52] e4 cpu product k=4 gates=10000 n=14 1.82658s
+[03:51:14] e4 cpu product k=4 gates=10000 n=16 7.49575s
+[03:51:43] e4 cpu product k=4 gates=10000 n=18 29.1359s
+[03:51:43] e4 cpu choi k=1 gates=10000 n=2 0.00329636s
+[03:51:43] e4 cpu choi k=1 gates=10000 n=4 0.00862889s
+[03:51:43] e4 cpu choi k=1 gates=10000 n=6 0.117425s
+[03:51:49] e4 cpu choi k=1 gates=10000 n=8 1.85576s
+[03:52:19] e4 cpu choi k=1 gates=10000 n=10 30.0527s
+[03:52:19] e4 cpu haar k=16 (nonequivalent) gates=10000 n=2 0.00218208s
+[03:52:19] e4 cpu haar k=16 (nonequivalent) gates=10000 n=4 0.00148955s
+[03:52:19] e4 cpu haar k=16 (nonequivalent) gates=10000 n=6 0.00248402s
+[03:52:19] e4 cpu haar k=16 (nonequivalent) gates=10000 n=8 0.00826416s
+[03:52:19] e4 cpu haar k=16 (nonequivalent) gates=10000 n=10 0.0298752s
+[03:52:19] e4 cpu haar k=16 (nonequivalent) gates=10000 n=12 0.120907s
+[03:52:21] e4 cpu haar k=16 (nonequivalent) gates=10000 n=14 0.470292s
+[03:52:26] e4 cpu haar k=16 (nonequivalent) gates=10000 n=16 1.8636s
+[03:52:49] e4 cpu haar k=16 (nonequivalent) gates=10000 n=18 7.54888s
+[03:53:19] e4 cpu haar k=16 (nonequivalent) gates=10000 n=20 29.9959s
+[03:53:19] e4 gpu haar k=1 gates=100 n=2 0.00660667s
+[03:53:19] e4 gpu haar k=1 gates=100 n=4 0.00425034s
+[03:53:19] e4 gpu haar k=1 gates=100 n=6 0.00422061s
+[03:53:19] e4 gpu haar k=1 gates=100 n=8 0.00580243s
+[03:53:19] e4 gpu haar k=1 gates=100 n=10 0.00812488s
+[03:53:19] e4 gpu haar k=1 gates=100 n=12 0.00900843s
+[03:53:19] e4 gpu haar k=1 gates=100 n=14 0.00936425s
+[03:53:19] e4 gpu haar k=1 gates=100 n=16 0.0171849s
+[03:53:19] e4 gpu haar k=1 gates=100 n=18 0.0436873s
+[03:53:19] e4 gpu haar k=1 gates=100 n=20 0.116603s
+[03:53:20] e4 gpu haar k=1 gates=100 n=22 0.453953s
+[03:53:23] e4 gpu haar k=1 gates=100 n=24 0.939558s
+[03:53:23] e4 gpu haar k=4 gates=100 n=2 0.0107085s
+[03:53:23] e4 gpu haar k=4 gates=100 n=4 0.00799368s
+[03:53:23] e4 gpu haar k=4 gates=100 n=6 0.0097061s
+[03:53:23] e4 gpu haar k=4 gates=100 n=8 0.00896353s
+[03:53:23] e4 gpu haar k=4 gates=100 n=10 0.00871492s
+[03:53:23] e4 gpu haar k=4 gates=100 n=12 0.00872508s
+[03:53:23] e4 gpu haar k=4 gates=100 n=14 0.0121927s
+[03:53:23] e4 gpu haar k=4 gates=100 n=16 0.0212653s
+[03:53:24] e4 gpu haar k=4 gates=100 n=18 0.0534051s
+[03:53:24] e4 gpu haar k=4 gates=100 n=20 0.19836s
+[03:53:27] e4 gpu haar k=4 gates=100 n=22 0.910481s
+[03:53:39] e4 gpu haar k=4 gates=100 n=24 4.13245s
+[03:53:39] e4 gpu haar k=16 gates=100 n=2 0.0290398s
+[03:53:39] e4 gpu haar k=16 gates=100 n=4 0.0307889s
+[03:53:39] e4 gpu haar k=16 gates=100 n=6 0.0296084s
+[03:53:39] e4 gpu haar k=16 gates=100 n=8 0.0347087s
+[03:53:40] e4 gpu haar k=16 gates=100 n=10 0.032435s
+[03:53:40] e4 gpu haar k=16 gates=100 n=12 0.0368357s
+[03:53:40] e4 gpu haar k=16 gates=100 n=14 0.0463707s
+[03:53:40] e4 gpu haar k=16 gates=100 n=16 0.083444s
+[03:53:41] e4 gpu haar k=16 gates=100 n=18 0.215074s
+[03:53:43] e4 gpu haar k=16 gates=100 n=20 0.815351s
+[03:53:55] e4 gpu haar k=16 gates=100 n=22 3.86533s
+[03:54:12] e4 gpu haar k=16 gates=100 n=24 16.6137s
+[03:54:12] e4 gpu product k=4 gates=100 n=2 0.00916156s
+[03:54:12] e4 gpu product k=4 gates=100 n=4 0.00735452s
+[03:54:12] e4 gpu product k=4 gates=100 n=6 0.00685623s
+[03:54:12] e4 gpu product k=4 gates=100 n=8 0.00717106s
+[03:54:12] e4 gpu product k=4 gates=100 n=10 0.00921583s
+[03:54:12] e4 gpu product k=4 gates=100 n=12 0.00830074s
+[03:54:12] e4 gpu product k=4 gates=100 n=14 0.00896861s
+[03:54:12] e4 gpu product k=4 gates=100 n=16 0.013239s
+[03:54:12] e4 gpu product k=4 gates=100 n=18 0.0312794s
+[03:54:12] e4 gpu product k=4 gates=100 n=20 0.110593s
+[03:54:14] e4 gpu product k=4 gates=100 n=22 0.557649s
+[03:54:21] e4 gpu product k=4 gates=100 n=24 2.382s
+[03:54:21] e4 gpu choi k=1 gates=100 n=2 0.0023472s
+[03:54:21] e4 gpu choi k=1 gates=100 n=4 0.00227506s
+[03:54:21] e4 gpu choi k=1 gates=100 n=6 0.00335628s
+[03:54:21] e4 gpu choi k=1 gates=100 n=8 0.0032754s
+[03:54:21] e4 gpu choi k=1 gates=100 n=10 0.0306484s
+[03:54:23] e4 gpu choi k=1 gates=100 n=12 0.565364s
+[03:54:23] e4 gpu haar k=16 (nonequivalent) gates=100 n=2 0.00333534s
+[03:54:23] e4 gpu haar k=16 (nonequivalent) gates=100 n=4 0.00169418s
+[03:54:23] e4 gpu haar k=16 (nonequivalent) gates=100 n=6 0.00181403s
+[03:54:23] e4 gpu haar k=16 (nonequivalent) gates=100 n=8 0.00189723s
+[03:54:23] e4 gpu haar k=16 (nonequivalent) gates=100 n=10 0.00359673s
+[03:54:23] e4 gpu haar k=16 (nonequivalent) gates=100 n=12 0.00371007s
+[03:54:23] e4 gpu haar k=16 (nonequivalent) gates=100 n=14 0.00889268s
+[03:54:23] e4 gpu haar k=16 (nonequivalent) gates=100 n=16 0.0295697s
+[03:54:23] e4 gpu haar k=16 (nonequivalent) gates=100 n=18 0.119554s
+[03:54:25] e4 gpu haar k=16 (nonequivalent) gates=100 n=20 0.508899s
+[03:54:32] e4 gpu haar k=16 (nonequivalent) gates=100 n=22 2.2924s
+[03:54:43] e4 gpu haar k=16 (nonequivalent) gates=100 n=24 10.8922s
+[03:54:43] e4 gpu haar k=1 gates=1000 n=2 0.0145019s
+[03:54:43] e4 gpu haar k=1 gates=1000 n=4 0.0117282s
+[03:54:43] e4 gpu haar k=1 gates=1000 n=6 0.0111307s
+[03:54:43] e4 gpu haar k=1 gates=1000 n=8 0.0128819s
+[03:54:43] e4 gpu haar k=1 gates=1000 n=10 0.0132184s
+[03:54:43] e4 gpu haar k=1 gates=1000 n=12 0.0124164s
+[03:54:43] e4 gpu haar k=1 gates=1000 n=14 0.014318s
+[03:54:43] e4 gpu haar k=1 gates=1000 n=16 0.0206111s
+[03:54:44] e4 gpu haar k=1 gates=1000 n=18 0.0482738s
+[03:54:44] e4 gpu haar k=1 gates=1000 n=20 0.167969s
+[03:54:46] e4 gpu haar k=1 gates=1000 n=22 0.803672s
+[03:54:56] e4 gpu haar k=1 gates=1000 n=24 3.25722s
+[03:54:56] e4 gpu haar k=4 gates=1000 n=2 0.0459657s
+[03:54:56] e4 gpu haar k=4 gates=1000 n=4 0.0451272s
+[03:54:57] e4 gpu haar k=4 gates=1000 n=6 0.0481818s
+[03:54:57] e4 gpu haar k=4 gates=1000 n=8 0.0540191s
+[03:54:57] e4 gpu haar k=4 gates=1000 n=10 0.051392s
+[03:54:57] e4 gpu haar k=4 gates=1000 n=12 0.0547818s
+[03:54:57] e4 gpu haar k=4 gates=1000 n=14 0.0585787s
+[03:54:57] e4 gpu haar k=4 gates=1000 n=16 0.078192s
+[03:54:58] e4 gpu haar k=4 gates=1000 n=18 0.181165s
+[03:55:00] e4 gpu haar k=4 gates=1000 n=20 0.649697s
+[03:55:10] e4 gpu haar k=4 gates=1000 n=22 3.19766s
+[03:55:23] e4 gpu haar k=4 gates=1000 n=24 13.2364s
+[03:55:23] e4 gpu haar k=16 gates=1000 n=2 0.193113s
+[03:55:24] e4 gpu haar k=16 gates=1000 n=4 0.173768s
+[03:55:24] e4 gpu haar k=16 gates=1000 n=6 0.177748s
+[03:55:25] e4 gpu haar k=16 gates=1000 n=8 0.187579s
+[03:55:26] e4 gpu haar k=16 gates=1000 n=10 0.205394s
+[03:55:26] e4 gpu haar k=16 gates=1000 n=12 0.201431s
+[03:55:27] e4 gpu haar k=16 gates=1000 n=14 0.213368s
+[03:55:28] e4 gpu haar k=16 gates=1000 n=16 0.295741s
+[03:55:30] e4 gpu haar k=16 gates=1000 n=18 0.734181s
+[03:55:38] e4 gpu haar k=16 gates=1000 n=20 2.57962s
+[03:55:51] e4 gpu haar k=16 gates=1000 n=22 13.0282s
+[03:56:45] e4 gpu haar k=16 gates=1000 n=24 53.6622s
+[03:56:45] e4 gpu product k=4 gates=1000 n=2 0.0459424s
+[03:56:45] e4 gpu product k=4 gates=1000 n=4 0.0443382s
+[03:56:45] e4 gpu product k=4 gates=1000 n=6 0.0455742s
+[03:56:45] e4 gpu product k=4 gates=1000 n=8 0.0464894s
+[03:56:45] e4 gpu product k=4 gates=1000 n=10 0.0509099s
+[03:56:46] e4 gpu product k=4 gates=1000 n=12 0.0506604s
+[03:56:46] e4 gpu product k=4 gates=1000 n=14 0.0507702s
+[03:56:46] e4 gpu product k=4 gates=1000 n=16 0.06819s
+[03:56:46] e4 gpu product k=4 gates=1000 n=18 0.164395s
+[03:56:48] e4 gpu product k=4 gates=1000 n=20 0.564236s
+[03:56:57] e4 gpu product k=4 gates=1000 n=22 2.86007s
+[03:57:09] e4 gpu product k=4 gates=1000 n=24 11.9795s
+[03:57:09] e4 gpu choi k=1 gates=1000 n=2 0.0124224s
+[03:57:09] e4 gpu choi k=1 gates=1000 n=4 0.0128452s
+[03:57:09] e4 gpu choi k=1 gates=1000 n=6 0.0184346s
+[03:57:09] e4 gpu choi k=1 gates=1000 n=8 0.0196493s
+[03:57:09] e4 gpu choi k=1 gates=1000 n=10 0.144168s
+[03:57:18] e4 gpu choi k=1 gates=1000 n=12 2.86522s
+[03:57:18] e4 gpu haar k=16 (nonequivalent) gates=1000 n=2 0.012475s
+[03:57:18] e4 gpu haar k=16 (nonequivalent) gates=1000 n=4 0.0119331s
+[03:57:18] e4 gpu haar k=16 (nonequivalent) gates=1000 n=6 0.0129634s
+[03:57:18] e4 gpu haar k=16 (nonequivalent) gates=1000 n=8 0.0119011s
+[03:57:18] e4 gpu haar k=16 (nonequivalent) gates=1000 n=10 0.0126835s
+[03:57:18] e4 gpu haar k=16 (nonequivalent) gates=1000 n=12 0.0152131s
+[03:57:18] e4 gpu haar k=16 (nonequivalent) gates=1000 n=14 0.0193s
+[03:57:18] e4 gpu haar k=16 (nonequivalent) gates=1000 n=16 0.0437058s
+[03:57:19] e4 gpu haar k=16 (nonequivalent) gates=1000 n=18 0.154124s
+[03:57:21] e4 gpu haar k=16 (nonequivalent) gates=1000 n=20 0.600303s
+[03:57:29] e4 gpu haar k=16 (nonequivalent) gates=1000 n=22 2.82225s
+[03:57:41] e4 gpu haar k=16 (nonequivalent) gates=1000 n=24 12.0282s
+[03:57:42] e4 gpu haar k=1 gates=10000 n=2 0.101398s
+[03:57:42] e4 gpu haar k=1 gates=10000 n=4 0.101683s
+[03:57:42] e4 gpu haar k=1 gates=10000 n=6 0.100583s
+[03:57:43] e4 gpu haar k=1 gates=10000 n=8 0.103754s
+[03:57:43] e4 gpu haar k=1 gates=10000 n=10 0.115922s
+[03:57:43] e4 gpu haar k=1 gates=10000 n=12 0.116216s
+[03:57:44] e4 gpu haar k=1 gates=10000 n=14 0.11443s
+[03:57:44] e4 gpu haar k=1 gates=10000 n=16 0.161845s
+[03:57:45] e4 gpu haar k=1 gates=10000 n=18 0.402946s
+[03:57:49] e4 gpu haar k=1 gates=10000 n=20 1.2751s
+[03:58:09] e4 gpu haar k=1 gates=10000 n=22 6.64098s
+[03:58:35] e4 gpu haar k=1 gates=10000 n=24 26.2578s
+[03:58:36] e4 gpu haar k=4 gates=10000 n=2 0.400212s
+[03:58:38] e4 gpu haar k=4 gates=10000 n=4 0.393078s
+[03:58:39] e4 gpu haar k=4 gates=10000 n=6 0.431703s
+[03:58:40] e4 gpu haar k=4 gates=10000 n=8 0.410171s
+[03:58:41] e4 gpu haar k=4 gates=10000 n=10 0.448016s
+[03:58:43] e4 gpu haar k=4 gates=10000 n=12 0.44726s
+[03:58:44] e4 gpu haar k=4 gates=10000 n=14 0.453146s
+[03:58:46] e4 gpu haar k=4 gates=10000 n=16 0.619148s
+[03:58:50] e4 gpu haar k=4 gates=10000 n=18 1.46612s
+[03:59:06] e4 gpu haar k=4 gates=10000 n=20 5.33123s
+[03:59:33] e4 gpu haar k=4 gates=10000 n=22 26.8342s
+[03:59:38] e4 gpu haar k=16 gates=10000 n=2 1.70707s
+[03:59:43] e4 gpu haar k=16 gates=10000 n=4 1.68081s
+[03:59:48] e4 gpu haar k=16 gates=10000 n=6 1.71978s
+[03:59:53] e4 gpu haar k=16 gates=10000 n=8 1.74797s
+[03:59:59] e4 gpu haar k=16 gates=10000 n=10 2.17786s
+[04:00:05] e4 gpu haar k=16 gates=10000 n=12 2.20331s
+[04:00:12] e4 gpu haar k=16 gates=10000 n=14 2.35147s
+[04:00:20] e4 gpu haar k=16 gates=10000 n=16 2.81115s
+[04:00:38] e4 gpu haar k=16 gates=10000 n=18 6.09452s
+[04:00:59] e4 gpu haar k=16 gates=10000 n=20 20.5208s
+[04:01:00] e4 gpu product k=4 gates=10000 n=2 0.474387s
+[04:01:01] e4 gpu product k=4 gates=10000 n=4 0.45873s
+[04:01:02] e4 gpu product k=4 gates=10000 n=6 0.442714s
+[04:01:04] e4 gpu product k=4 gates=10000 n=8 0.495653s
+[04:01:05] e4 gpu product k=4 gates=10000 n=10 0.499848s
+[04:01:07] e4 gpu product k=4 gates=10000 n=12 0.492748s
+[04:01:08] e4 gpu product k=4 gates=10000 n=14 0.523885s
+[04:01:10] e4 gpu product k=4 gates=10000 n=16 0.711983s
+[04:01:15] e4 gpu product k=4 gates=10000 n=18 1.60105s
+[04:01:31] e4 gpu product k=4 gates=10000 n=20 5.5409s
+[04:01:58] e4 gpu product k=4 gates=10000 n=22 26.3693s
+[04:01:58] e4 gpu choi k=1 gates=10000 n=2 0.112413s
+[04:01:58] e4 gpu choi k=1 gates=10000 n=4 0.110194s
+[04:01:59] e4 gpu choi k=1 gates=10000 n=6 0.126275s
+[04:01:59] e4 gpu choi k=1 gates=10000 n=8 0.181582s
+[04:02:03] e4 gpu choi k=1 gates=10000 n=10 1.30761s
+[04:02:29] e4 gpu choi k=1 gates=10000 n=12 25.8316s
+[04:02:29] e4 gpu haar k=16 (nonequivalent) gates=10000 n=2 0.102065s
+[04:02:30] e4 gpu haar k=16 (nonequivalent) gates=10000 n=4 0.104492s
+[04:02:30] e4 gpu haar k=16 (nonequivalent) gates=10000 n=6 0.106589s
+[04:02:30] e4 gpu haar k=16 (nonequivalent) gates=10000 n=8 0.104998s
+[04:02:31] e4 gpu haar k=16 (nonequivalent) gates=10000 n=10 0.120274s
+[04:02:31] e4 gpu haar k=16 (nonequivalent) gates=10000 n=12 0.115056s
+[04:02:31] e4 gpu haar k=16 (nonequivalent) gates=10000 n=14 0.120326s
+[04:02:32] e4 gpu haar k=16 (nonequivalent) gates=10000 n=16 0.182452s
+[04:02:33] e4 gpu haar k=16 (nonequivalent) gates=10000 n=18 0.474249s
+[04:02:38] e4 gpu haar k=16 (nonequivalent) gates=10000 n=20 1.71454s
+[04:03:04] e4 gpu haar k=16 (nonequivalent) gates=10000 n=22 8.65467s
+[04:03:39] e4 gpu haar k=16 (nonequivalent) gates=10000 n=24 34.9471s
+[04:03:39] === e4 finished in 1621.92s ===
+[04:03:39] === e5 ===
+[04:03:56] e5 n=4 gates=100 done
+[04:04:00] e5 n=4 gates=1000 done
+[04:04:08] e5 n=8 gates=100 done
+[04:04:13] e5 n=8 gates=1000 done
+[04:04:21] e5 n=12 gates=100 done
+[04:04:25] e5 n=12 gates=1000 done
+[04:04:40] e5 n=16 gates=100 done
+[04:04:49] e5 n=16 gates=1000 done
+[04:05:23] e5 n=20 gates=100 done
+[04:06:51] e5 n=20 gates=1000 done
+[04:06:51] === e5 finished in 191.264s ===
+[04:06:51] === e6 ===
+[04:07:01] e6 n=4 done
+[04:07:09] e6 n=6 done
+[04:07:17] e6 n=8 done
+[04:08:01] e6 n=10 done
+[04:11:50] e6 n=12 done
+[04:11:58] e6 n=14 done
+[04:12:14] e6 n=16 done
+[04:15:21] e6 n=20 done
+[04:15:21] === e6 finished in 510.358s ===

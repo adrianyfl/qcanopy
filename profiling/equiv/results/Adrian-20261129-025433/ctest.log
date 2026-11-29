@@ -1,0 +1,38 @@
+Internal ctest changing into directory: /work/build-profiling
+Test project /work/build-profiling
+      Start  1: test_ir_header
+ 1/16 Test  #1: test_ir_header ...................   Passed    0.00 sec
+      Start  2: test_lexer
+ 2/16 Test  #2: test_lexer .......................   Passed    0.00 sec
+      Start  3: test_parser
+ 3/16 Test  #3: test_parser ......................   Passed    0.00 sec
+      Start  4: test_parser_roundtrip
+ 4/16 Test  #4: test_parser_roundtrip ............   Passed    0.21 sec
+      Start  5: test_normalize
+ 5/16 Test  #5: test_normalize ...................   Passed    0.01 sec
+      Start  6: test_generator
+ 6/16 Test  #6: test_generator ...................   Passed    0.01 sec
+      Start  7: test_dataset_io
+ 7/16 Test  #7: test_dataset_io ..................   Passed    0.01 sec
+      Start  8: test_qasm_writer
+ 8/16 Test  #8: test_qasm_writer .................   Passed    0.00 sec
+      Start  9: test_stimulus
+ 9/16 Test  #9: test_stimulus ....................   Passed    0.29 sec
+      Start 10: test_equiv
+10/16 Test #10: test_equiv .......................   Passed    0.29 sec
+      Start 11: test_cli_check
+11/16 Test #11: test_cli_check ...................   Passed    2.35 sec
+      Start 12: test_check_cli
+12/16 Test #12: test_check_cli ...................   Passed    5.77 sec
+      Start 13: test_cli_commands
+13/16 Test #13: test_cli_commands ................   Passed    9.89 sec
+      Start 14: test_sim_cuda
+14/16 Test #14: test_sim_cuda ....................   Passed    2.64 sec
+      Start 15: test_generator_cli
+15/16 Test #15: test_generator_cli ...............   Passed    0.06 sec
+      Start 16: test_gates
+16/16 Test #16: test_gates .......................   Passed    0.00 sec
+
+100% tests passed, 0 tests failed out of 16
+
+Total Test time (real) =  21.58 sec

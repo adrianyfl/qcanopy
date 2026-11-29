@@ -28,7 +28,9 @@ while [[ $# -gt 0 ]]; do
 done
 
 STAMP="$(date +%Y%m%d-%H%M%S)"
-OUT="$ROOT/profiling/equiv/results/${LABEL}-${STAMP}$([[ $QUICK == 1 ]] && echo -quick)"
+SUFFIX=""
+if [[ $QUICK == 1 ]]; then SUFFIX="-quick"; fi
+OUT="$ROOT/profiling/equiv/results/${LABEL}-${STAMP}${SUFFIX}"
 mkdir -p "$OUT"
 echo "Results: $OUT"
 
