@@ -87,7 +87,7 @@ namespace qcanopy {
     bool Simulator::evolve(const Circuit& circuit, StateVector& state,
                            const std::atomic<std::size_t>* stop_at, std::size_t index) const{
 #ifdef QCANOPY_HAS_CUDA
-        if (use_gpu_) {
+        if (use_gpu_ && circuit.n >= gpu_qbits_threshold_) {
             cuda::evolve(circuit, state);
             return true;
         }

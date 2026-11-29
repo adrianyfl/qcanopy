@@ -65,7 +65,7 @@ namespace qcanopy {
     // Core simulator engine.
     class Simulator {
     public:
-        explicit Simulator(bool allow_gpu = true);
+        explicit Simulator(bool allow_gpu = true, int gpu_qubits_threshold = 10);
 	bool uses_gpu() const { return use_gpu_; }
         // Executes a flattened circuit and returns the final state.
         StateVector execute(const Circuit& circuit) const;
@@ -95,6 +95,7 @@ namespace qcanopy {
 
     private:
         bool use_gpu_ = false;
+        int gpu_qubits_threshold_ = 10
         // Gates applied between cancellation checks inside a single run.
         static constexpr std::size_t kCancelCheckInterval = 64;
 
