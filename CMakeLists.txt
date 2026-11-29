@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.18)
 project(qcanopy VERSION 0.1.0 LANGUAGES CXX)
  
 option(QCANOPY_BUILD_TESTS "Build unit tests" ON)
+option(QCANOPY_BUILD_PROFILING "Build the equivalence-checking testbench (profiling/equiv)" OFF)
  
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
@@ -32,6 +33,9 @@ add_subdirectory(src/sim)                # qcanpoy::sim
 add_subdirectory(src/equiv)              # qcanopy::equiv
 add_subdirectory(src/generator)          # qcanopy::generator, qcanopy_generate
 add_subdirectory(src/cli)                # qcanopy::cli, qcanopy (the CLI binary)
+if(QCANOPY_BUILD_PROFILING)
+  add_subdirectory(profiling/equiv)      # qcanopy_bench
+endif()
  
 # Tests
 if(QCANOPY_BUILD_TESTS)
