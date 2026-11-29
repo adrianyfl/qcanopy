@@ -27,7 +27,7 @@ namespace {
         "  sim FILE        Simulate a circuit and print its output state\n"
         "  generate ...    Generate labeled equivalent / non-equivalent test-case pairs\n"
         "\n"
-        "Circuit files are OpenQASM 3.0, or JSON IR v1 if their names end in .json.\n"
+        "Circuit files are OpenQASM 3.0 or 2.0, or JSON IR v1 if their names end in .json.\n"
         "Run 'qcanopy <command> --help' for a command's options; 'qcanopy --version' for the version.\n";
 
     using Command = int (*)(int, const char* const*);

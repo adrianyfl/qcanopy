@@ -57,7 +57,7 @@ Each pair's expected answer is in `generated/quickstart-qasm/manifest.jsonl`
 | Command | What it does |
 |---|---|
 | `qcanopy check A B` | **Main command.** Equivalence check up to global phase: parse, rewrite, simulate |
-| `qcanopy parse FILE...` | Summarize circuits, or convert between OpenQASM 3.0 and JSON IR |
+| `qcanopy parse FILE...` | Summarize circuits, or convert between OpenQASM and JSON IR |
 | `qcanopy rewrite normalize FILE` | C++ normalization of one circuit |
 | `qcanopy rewrite peel A B` | C++ normalization, then common prefix/suffix removal |
 | `qcanopy rewrite prove A B` | Python pair prover on its own |
@@ -65,8 +65,8 @@ Each pair's expected answer is in `generated/quickstart-qasm/manifest.jsonl`
 | `qcanopy sim FILE` | Simulate a circuit and print its output amplitudes |
 | `qcanopy generate ...` | Generate labeled equivalent / non-equivalent test-case pairs |
 
-Every command takes `--help`. Circuit files are OpenQASM 3.0, or JSON IR v1 if their
-names end in `.json`. Exit status is 0 on success and 2 on a usage, parse or I/O error;
+Every command takes `--help`. Circuit files are OpenQASM 3.0 or 2.0 (see
+[`qcanopy parse`](#qcanopy-parse)), or JSON IR v1 if their names end in `.json`. Exit status is 0 on success and 2 on a usage, parse or I/O error;
 commands with a yes/no answer use 1 for "no" (see below).
 
 ### `qcanopy check`
@@ -128,10 +128,24 @@ The summary prints each file's qubit count, gate count and global phase, then
 `parsed N of M files`. Exit status: 0 if every file parsed, 1 if any failed, 2 on a
 usage error. Parse errors read `file:line:column: message`.
 
-The parser accepts OpenQASM 3.0 as the generator writes it (`OPENQASM 3.0;`,
-`include "stdgates.inc";`, one `qubit[n]` register, the gates `id h x y z s sdg t tdg
-rx ry rz p U cx cz swap`, and `gphase`), plus comments and arithmetic such as `pi/2`.
-It does not read OpenQASM 2.0, other gates, or circuits with more than 32 qubits.
+`--emit qasm` always writes OpenQASM 3.0, so it also converts 2.0 files to 3.0.
+
+The version header on the first line of a file selects the dialect:
+
+| | OpenQASM 3.0 | OpenQASM 2.0 |
+| --- | --- | --- |
+| Source | `qcanopy generate --format qasm` | Benchmark circuits, such as the Quokka# set |
+| Library | `stdgates.inc` | `qelib1.inc` |
+| Registers | One `qubit[n]` | Any number of `qreg`; `creg` is ignored |
+| Gates | `id h x y z s sdg t tdg rx ry rz p U cx cz swap`, `gphase` | `U`, `CX`, all of `qelib1.inc` (including `ccx`), and gates the file defines with `gate` |
+
+Both accept comments and arithmetic such as `pi/2`. Gates on three or more qubits
+are expanded into one- and two-qubit gates from their definitions; `ccx` becomes
+15 gates.
+
+Not supported: circuits with more than 32 qubits, `measure`, `reset`, `barrier`,
+`if`, and gates that are in neither the library nor the file. Of the 7,327 Quokka#
+benchmark files, 6,365 parse; 947 of the rest exceed 32 qubits.
 
 ### `qcanopy rewrite`
 
@@ -227,8 +241,8 @@ const qcanopy::EquivResult r =
   output files, verification and common errors.
 - [Generator reference](docs/test_case_generator.md): the full option list,
   constructions, reproducibility, file formats and C++ API.
-- [Parser quick start](docs/parser_quickstart.md): parsing datasets, the C++ calls,
-  accepted input, and how parsed circuits relate to IR files.
+- [Parser quick start](docs/parser_quickstart.md): parsing OpenQASM 3.0 and 2.0 files,
+  the C++ calls, accepted input, how parsed circuits relate to their source, and errors.
 - [Peeling algorithm](src/rewrite/algorithm.md): prefix/suffix removal.
 - [Python rewriting module](rewriting/README.md): SWAP removal, boundary
   classification, overlap search and pair proofs, plus how its rule library was verified.

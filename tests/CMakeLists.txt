@@ -9,7 +9,7 @@ endfunction()
  
 qcanopy_add_test(test_ir_header cpp/test_ir_header.cpp qcanopy::ir)
 qcanopy_add_test(test_lexer cpp/test_lexer.cpp qcanopy::parser)
-qcanopy_add_test(test_parser cpp/test_parser.cpp qcanopy::parser)
+qcanopy_add_test(test_parser cpp/test_parser.cpp qcanopy::parser qcanopy::generator)
 qcanopy_add_test(test_parser_roundtrip cpp/test_parser_roundtrip.cpp qcanopy::parser qcanopy::generator)
 qcanopy_add_test(test_normalize cpp/test_normalize.cpp qcanopy::rewrite)
 qcanopy_add_test(test_generator cpp/test_generator.cpp qcanopy::generator)
@@ -18,6 +18,7 @@ qcanopy_add_test(test_qasm_writer cpp/test_qasm_writer.cpp qcanopy::generator)
 qcanopy_add_test(test_stimulus cpp/test_stimulus.cpp qcanopy::equiv)
 qcanopy_add_test(test_equiv cpp/test_equiv.cpp qcanopy::equiv)
 qcanopy_add_test(test_cli_check cpp/test_cli_check.cpp qcanopy::cli)
+
 if(Python3_Interpreter_FOUND)
   target_compile_definitions(test_cli_check PRIVATE QCANOPY_TEST_HAVE_PYTHON=1)
 else()
@@ -35,6 +36,10 @@ add_test(NAME test_cli_commands COMMAND ${CMAKE_COMMAND}
   "-DQCANOPY=$<TARGET_FILE:qcanopy>" "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}"
   "-DHAVE_PYTHON=${QCANOPY_TEST_HAVE_PYTHON}"
   -P "${CMAKE_CURRENT_SOURCE_DIR}/test_cli_commands.cmake")
+
+qcanopy_add_test(test_sim_cuda cpp/test_cuda_sim.cpp qcanopy::equiv)
+set_tests_properties(test_sim_cuda PROPERTIES SKIP_RETURN_CODE 77)   # no GPU -> "Skipped"
+
 add_test(NAME test_generator_cli COMMAND ${CMAKE_COMMAND}
   "-DGENERATOR=$<TARGET_FILE:qcanopy_generate>" "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}"
   -P "${CMAKE_CURRENT_SOURCE_DIR}/test_cli.cmake")

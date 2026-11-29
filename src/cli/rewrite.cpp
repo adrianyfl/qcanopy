@@ -23,7 +23,7 @@ namespace qcanopy::cli {
     namespace {
         const char* const help =
             "qcanopy rewrite <subcommand> ...\n"
-            "Run one rewriting stage on its own. Files are OpenQASM 3.0, or JSON IR v1 if *.json.\n"
+            "Run one rewriting stage on its own. Files are OpenQASM 3.0 or 2.0, or JSON IR v1 if *.json.\n"
             "\n"
             "  normalize FILE [--emit qasm|ir]\n"
             "      Canonicalize gate spellings, fuse rotations and cancel neighbouring inverses\n"

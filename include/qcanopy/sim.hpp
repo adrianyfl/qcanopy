@@ -34,6 +34,7 @@ namespace qcanopy {
         Haar,       // Haar-random state
         Product,    // random product state
         Basis,      // computational basis state
+        Choi,       // maximally entangled Choi state on 2n qubits (see qcanopy/equiv.hpp)
     };
 
     // A batch of input states for one circuit width, possibly mixing several kinds.
@@ -65,8 +66,8 @@ namespace qcanopy {
     // Core simulator engine.
     class Simulator {
     public:
-        Simulator() = default;
-
+        explicit Simulator(bool allow_gpu = true);
+	bool uses_gpu() const { return use_gpu_; }
         // Executes a flattened circuit and returns the final state.
         StateVector execute(const Circuit& circuit) const;
 
@@ -94,6 +95,7 @@ namespace qcanopy {
         StateVector execute(const CircuitDAG& dag) const;
 
     private:
+        bool use_gpu_ = false;
         // Gates applied between cancellation checks inside a single run.
         static constexpr std::size_t kCancelCheckInterval = 64;
 

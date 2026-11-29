@@ -16,7 +16,8 @@ namespace qcanopy::cli {
     const char* const check_help =
         "qcanopy check A B [options]\n"
         "Check whether two circuits are equal up to a global phase. A and B are OpenQASM 3.0\n"
-        "files, or JSON IR files if their names end in .json. 'qcanopy A B' is short for this.\n"
+        "or 2.0 files, or JSON IR files if their names end in .json. 'qcanopy A B' is short\n"
+        "for this.\n"
         "\n"
         "  --stimulus LIST   Comma-separated input states to simulate (default haar,product):\n"
         "                      haar       Haar-random states (--count of them)\n"
@@ -65,6 +66,7 @@ namespace qcanopy::cli {
                 case StimulusKind::Haar: return "haar";
                 case StimulusKind::Product: return "product";
                 case StimulusKind::Basis: return "basis";
+                case StimulusKind::Choi: return "choi";
                 case StimulusKind::Custom: break;
             }
             return "custom";

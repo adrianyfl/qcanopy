@@ -52,6 +52,16 @@ require("${out}" "rz\\(0\\.[0-9]+\\) q\\[1\\];")   # written at full precision: 
 expect(0 parse bell_t.json)
 require("${out}" "qubits=2 gates=5 global_phase=0.5")
 expect(0 check bell_t.json bell_t.qasm --no-rewrite)  # IR input works for check too
+# OpenQASM 2.0 input: ccx expands to 15 gates; --emit qasm writes 3.0; check compares across dialects.
+file(WRITE "${root}/toffoli2.qasm" "OPENQASM 2.0;\ninclude \"qelib1.inc\";\nqreg q[3];\ncreg c[3];\nccx q[0],q[1],q[2];\n")
+expect(0 parse toffoli2.qasm)
+require("${out}" "qubits=3 gates=15 ")
+expect(0 parse toffoli2.qasm --emit qasm)
+require("${out}" "^OPENQASM 3.0;")
+file(WRITE "${root}/toffoli3.qasm" "${out}")
+expect(0 check toffoli2.qasm toffoli3.qasm)
+file(WRITE "${root}/toffoli2_t1.qasm" "OPENQASM 2.0;\ninclude \"qelib1.inc\";\nqreg q[3];\nccx q[0],q[2],q[1];\n")
+expect(1 check toffoli2.qasm toffoli2_t1.qasm)   # different target qubit
 file(WRITE "${root}/bad.qasm" "${header}frobnicate q[0];\n")
 expect(1 parse bell.qasm bad.qasm)
 require("${err}" "bad.qasm:[0-9]+:[0-9]+:")

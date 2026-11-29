@@ -1,8 +1,8 @@
 // src/cli/common.hpp — pieces shared by every `qcanopy` subcommand.
 //
 // Exit status, unless a command's help says otherwise: 0 success, 2 usage, parse or I/O error.
-// Circuit files are OpenQASM 3.0 (parser.hpp), or JSON IR v1 (dataset_io.hpp) when the name
-// ends in ".json".
+// Circuit files are OpenQASM 3.0 or 2.0 (parser.hpp; the version line decides), or JSON IR v1
+// (dataset_io.hpp) when the name ends in ".json".
 
 #pragma once
 

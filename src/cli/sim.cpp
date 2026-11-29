@@ -18,7 +18,7 @@ namespace qcanopy::cli {
     namespace {
         const char* const help =
             "qcanopy sim FILE [options]\n"
-            "Simulate a circuit (OpenQASM 3.0, or JSON IR v1 if *.json) and print its output state.\n"
+            "Simulate a circuit (OpenQASM 3.0 or 2.0, or JSON IR v1 if *.json) and print its output state.\n"
             "\n"
             "  --input SPEC   Input state (default zero):\n"
             "                   zero           |0...0>\n"

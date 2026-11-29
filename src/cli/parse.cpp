@@ -14,10 +14,10 @@ namespace qcanopy::cli {
         const char* const help =
             "qcanopy parse FILE... [--emit qasm|ir]\n"
             "Parse each circuit file and print its qubit count, gate count and global phase.\n"
-            "FILE is OpenQASM 3.0, or JSON IR v1 if its name ends in .json.\n"
+            "FILE is OpenQASM 3.0 or 2.0, or JSON IR v1 if its name ends in .json.\n"
             "\n"
             "  --emit qasm|ir   Instead of the summary, print the single FILE as OpenQASM 3.0 or\n"
-            "                   JSON IR v1 (converts between the two formats).\n"
+            "                   JSON IR v1 (converts between formats; 2.0 files become 3.0).\n"
             "  --help           Show this help.\n"
             "\n"
             "A file that cannot be read or parsed is reported on stderr; parse errors read\n"
