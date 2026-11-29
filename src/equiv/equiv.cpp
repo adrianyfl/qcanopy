@@ -114,7 +114,7 @@ namespace qcanopy {
         return m;
     }
 
-    EquivalenceChecker::EquivalenceChecker(double tol) : tol_(tol) {
+    EquivalenceChecker::EquivalenceChecker(double tol, bool allow_gpu) : sim_(allow_gpu), tol_(tol) {
         if (!(tol > 0.0)) throw std::invalid_argument("EquivalenceChecker: tolerance must be positive");
     }
 

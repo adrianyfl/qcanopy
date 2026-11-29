@@ -17,7 +17,9 @@ equivalent up to global phase e^{i*0} (proved by the rewriter in 3 steps)
 Requirements: CMake 3.18+ and a C++17 compiler with working `<filesystem>` and
 integer `from_chars` support. Python 3.9+ (standard library only) is optional: `check`
 uses it to run the [rewriter](rewriting/README.md), and falls back to plain simulation
-without it. Everything currently runs on the CPU; CUDA is not required.
+without it. CUDA is also optional: if CMake finds a CUDA compiler, the simulator is
+built with a GPU backend (the configure output says `qcanopy: CUDA simulator enabled`
+or `CUDA not found, CPU only`).
 
 From the repository root:
 
@@ -94,6 +96,7 @@ qcanopy check A B [options]
 | `--count N` | States per random kind (default 8) |
 | `--seed UINT64` | Seed for the random states (default 759) |
 | `--tol X` | Tolerance on the residual norm and phase (default 1e-9) |
+| `--device DEV` | Simulator backend: `auto` (default; the GPU if one is detected), `gpu` (fail if none), or `cpu` |
 | `--no-rewrite` | Skip the rewriter and simulate the full circuits |
 | `--overlap` | Let the rewriter try overlapping rule substitutions (slower, proves more) |
 | `--json` | Print the result as one JSON object |
@@ -171,8 +174,16 @@ qcanopy sim circuit.qasm --input haar:42 --json
 
 `--input` is `zero` (default), `basis:INDEX`, `haar:SEED` or `product:SEED`. Basis
 states are written `|q[n-1] ... q[0]>`. `--top K` shows the K most likely states
-(default 16) and `--all` shows every state with nonzero probability. The state vector
-takes 2^n × 16 bytes of memory (16 GiB at 30 qubits).
+(default 16) and `--all` shows every state with nonzero probability. `--device` picks
+the backend as for `check`. The state vector takes 2^n × 16 bytes of memory (16 GiB at
+30 qubits).
+
+**GPU or CPU.** `check` and `sim` use the GPU automatically when the build has CUDA
+support and a CUDA device is present, and the CPU otherwise. `--device cpu` forces the
+CPU; `--device gpu` forces the GPU and exits with status 2 if it can't be used, saying
+whether the build lacks CUDA support or no device was found. The device used is shown
+as `[gpu]` / `[cpu]` in `check`'s result when it simulated, at the end of `sim`'s first
+line, and as `"device"` in both commands' `--json` output.
 
 ### `qcanopy generate`
 
@@ -249,8 +260,8 @@ const qcanopy::EquivResult r =
 
 ## Current limits
 
-- The simulator is a CPU state-vector simulator. GPU execution and reuse of shared
-  computation across circuits are planned but not implemented yet.
+- The simulator runs one state at a time, on the CPU or one GPU. Batching states on the
+  GPU and reusing shared computation across circuits are planned but not implemented yet.
 - The rewriter runs as a separate Python process (about 0.2–0.5 s per pair). For very
   small circuits `check --no-rewrite` can be faster.
 - The rewriter runs on Linux and macOS only; on Windows `check` always simulates the

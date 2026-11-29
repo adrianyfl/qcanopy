@@ -27,6 +27,7 @@ namespace qcanopy::cli {
             "                   product:SEED   random product state\n"
             "  --top K        Show the K most likely basis states (default 16).\n"
             "  --all          Show every basis state with nonzero probability.\n"
+            "  --device DEV   auto (default; the GPU if one is detected), gpu (fail if none), or cpu.\n"
             "  --json         Print the shown amplitudes as one JSON object.\n"
             "  --help         Show this help.\n"
             "\n"
@@ -59,17 +60,20 @@ namespace qcanopy::cli {
 
     int sim_main(int argc, const char* const* argv) {
         return guarded("sim", [&] {
-            const Args args(argc, argv, {"--all", "--json"}, {"--input", "--top"});
+            const Args args(argc, argv, {"--all", "--json"}, {"--input", "--top", "--device"});
             if (args.help()) { std::cout << help; return kExitOk; }
             args.expect_positional(1, 1, "one circuit file");
             if (args.has("--all") && args.has("--top")) throw UsageError("--all and --top cannot be combined");
             const std::size_t top = args.has("--all") ? SIZE_MAX
                 : static_cast<std::size_t>(parse_uint("--top", args.get("--top").value_or("16")));
             const std::string spec = args.get("--input").value_or("zero");
+            const Device device = parse_device("--device", args.get("--device").value_or("auto"));
 
             const std::string& file = args.positional()[0];
             const Circuit c = load_circuit(file);
-            const StateVector out = Simulator{}.execute(c, input_state(c.n, spec));
+            const Simulator simulator(allow_gpu(device));
+            const StateVector out = simulator.execute(c, input_state(c.n, spec));
+            const char* const dev = device_name(simulator.uses_gpu());
 
             // Nonzero entries, most likely first (ties by index).
             std::vector<uint64_t> shown;
@@ -84,6 +88,7 @@ namespace qcanopy::cli {
             if (args.has("--json")) {
                 std::cout << std::setprecision(17) << "{\"file\":" << json_string(file) << ",\"qubits\":" << c.n
                           << ",\"gates\":" << c.size() << ",\"input\":" << json_string(spec)
+                          << ",\"device\":\"" << dev << "\""
                           << ",\"nonzero\":" << nonzero << ",\"amplitudes\":[";
                 for (std::size_t k = 0; k < shown.size(); ++k) {
                     const uint64_t i = shown[k];
@@ -95,7 +100,8 @@ namespace qcanopy::cli {
                 return kExitOk;
             }
 
-            std::cout << c.n << " qubits, " << c.size() << " gates, input " << spec << "\n" << std::fixed;
+            std::cout << c.n << " qubits, " << c.size() << " gates, input " << spec << ", " << dev << "\n"
+                      << std::fixed;
             for (const uint64_t i : shown) {
                 const cplx a = out.amplitudes[i];
                 std::cout << "  |" << bits(i, c.n) << ">  " << std::showpos << std::setprecision(6) << a.real() << ' '

@@ -66,8 +66,15 @@ namespace qcanopy {
     // Core simulator engine.
     class Simulator {
     public:
+        // Uses the CUDA backend if allow_gpu and gpu_available(); otherwise the CPU.
         explicit Simulator(bool allow_gpu = true);
-	bool uses_gpu() const { return use_gpu_; }
+        bool uses_gpu() const { return use_gpu_; }
+
+        // True if this build was compiled with CUDA (a CUDA compiler was found by CMake).
+        static bool built_with_cuda();
+        // True if built_with_cuda() and a CUDA device is present at run time.
+        static bool gpu_available();
+
         // Executes a flattened circuit and returns the final state.
         StateVector execute(const Circuit& circuit) const;
 

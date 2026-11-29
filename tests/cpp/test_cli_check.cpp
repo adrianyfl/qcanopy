@@ -7,6 +7,7 @@
 #include <complex>
 #include <cstdio>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -51,6 +52,9 @@ namespace {
         CHECK(parse({"--help"}).help);
         CHECK(parse({"a", "--help", "--bogus"}).help);
         CHECK(parse({"a", "b", "--overlap"}).rewriter.overlap);
+        CHECK(parse({"a", "b"}).device == Device::Auto);
+        CHECK(parse({"a", "b", "--device", "cpu"}).device == Device::Cpu);
+        CHECK(parse({"a", "b", "--device", "gpu"}).device == Device::Gpu);
     }
 
     void test_parse_errors() {
@@ -69,6 +73,8 @@ namespace {
         CHECK(rejects({"a", "b", "--json", "--quiet"}));
         CHECK(rejects({"a", "b", "--json", "--json"}));
         CHECK(rejects({"a", "b", "--overlap", "--no-rewrite"}));
+        CHECK(rejects({"a", "b", "--device", "tpu"}));
+        CHECK(rejects({"a", "b", "--device"}));
     }
 
     // ---- Args: the option parser every subcommand uses ----
@@ -217,6 +223,36 @@ namespace {
     }
 #endif
 
+    // --device: cpu never uses the GPU, auto uses it exactly when one is available, and gpu
+    // either uses it or fails before doing any work. Covers both machine types.
+    void test_device() {
+        const Circuit a = qasm(2, "cx q[0],q[1];\n");
+        const Circuit b = qasm(2, "h q[0];\nh q[1];\ncx q[1],q[0];\nh q[0];\nh q[1];\n");
+        CheckOptions o = without_rewriter();
+
+        o.device = Device::Cpu;
+        CheckOutcome r = check_circuits(a, b, o);
+        CHECK(r.equiv.equivalent && !r.used_gpu);
+
+        o.device = Device::Auto;
+        r = check_circuits(a, b, o);
+        CHECK(r.equiv.equivalent && r.used_gpu == Simulator::gpu_available());
+
+        o.device = Device::Gpu;
+        if (Simulator::gpu_available()) {
+            r = check_circuits(a, b, o);
+            CHECK(r.equiv.equivalent && r.used_gpu);
+        } else {
+            bool threw = false;
+            try { check_circuits(a, b, o); } catch (const std::runtime_error& e) {
+                threw = std::string(e.what()).find("--device gpu") != std::string::npos;
+            }
+            CHECK(threw);
+        }
+        CHECK(allow_gpu(Device::Cpu) == false);
+        CHECK(!Simulator::gpu_available() || Simulator::built_with_cuda());
+    }
+
     void test_width_mismatch() {
         bool threw = false;
         try { check_circuits(qasm(1, ""), qasm(2, ""), CheckOptions{}); } catch (const std::invalid_argument&) { threw = true; }
@@ -241,6 +277,7 @@ int main() {
 #else
     std::printf("Python 3.9+ not found at configure time: skipping rewriter tests\n");
 #endif
+    test_device();
     test_width_mismatch();
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::printf("all tests passed\n");

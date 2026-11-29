@@ -63,6 +63,15 @@ namespace qcanopy::cli {
     enum class Format : uint8_t { Qasm, Ir };
     Format parse_format(const std::string& key, const std::string& s);   // "qasm" | "ir"
 
+    // Which simulator backend to use (--device). Auto uses the GPU when one is detected.
+    enum class Device : uint8_t { Auto, Gpu, Cpu };
+    Device parse_device(const std::string& key, const std::string& s);   // "auto" | "gpu" | "cpu"
+    const char* device_name(bool gpu);                                   // "gpu" | "cpu"
+
+    // The allow_gpu flag for Simulator / EquivalenceChecker. Throws std::runtime_error for
+    // Device::Gpu when no GPU can be used, saying whether CUDA support or a device is missing.
+    bool allow_gpu(Device device);
+
     // Reads a circuit (see the header comment). Throws ParseError ("file:line:column: ...")
     // for bad QASM and std::runtime_error ("file: ...") otherwise.
     Circuit load_circuit(const std::string& path);

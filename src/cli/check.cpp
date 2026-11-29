@@ -27,6 +27,8 @@ namespace qcanopy::cli {
         "  --count N         States per random kind (default 8).\n"
         "  --seed UINT64     Seed for the random kinds (default 759).\n"
         "  --tol X           Tolerance on the residual norm and phase (default 1e-9).\n"
+        "  --device DEV      Simulator backend: auto (default; the GPU if one is detected),\n"
+        "                    gpu (fail if none), or cpu.\n"
         "  --no-rewrite      Skip the rewriter and simulate the full circuits.\n"
         "  --overlap         Let the rewriter try overlapping rule substitutions (slower).\n"
         "  --json            Print the result as one JSON object.\n"
@@ -108,6 +110,7 @@ namespace qcanopy::cli {
                     out << " (proved by the rewriter in " << r.proof_steps << " steps)\n";
                 } else {
                     out << " (" << e.stimuli_checked << " stimuli" << (on_residual ? " on the rewriter's residual" : "")
+                        << " [" << device_name(r.used_gpu) << "]"
                         << ", max deviation " << std::setprecision(2) << e.deviation << "; "
                         << (has_all_basis(opts) ? "all basis states: proof" : "not a proof") << ")\n";
                 }
@@ -137,6 +140,7 @@ namespace qcanopy::cli {
             out << ",\"proof_steps\":" << r.proof_steps
                 << ",\"rewriter_contradicted\":" << (r.rewriter_contradicted ? "true" : "false")
                 << ",\"phase_measured\":" << (r.phase_measured ? "true" : "false")
+                << ",\"device\":\"" << device_name(r.used_gpu) << "\""
                 << ",\"gates\":[" << r.gates_a << "," << r.gates_b << "]"
                 << ",\"residual_gates\":[" << r.residual_a << "," << r.residual_b << "]"
                 << ",\"stimuli\":" << r.stimuli << ",\"stimuli_checked\":" << e.stimuli_checked
@@ -151,7 +155,7 @@ namespace qcanopy::cli {
 
     CheckOptions parse_check_args(int argc, const char* const* argv) {
         const Args args(argc, argv, {"--no-rewrite", "--overlap", "--json", "--quiet"},
-                        {"--stimulus", "--count", "--seed", "--tol"});
+                        {"--stimulus", "--count", "--seed", "--tol", "--device"});
         CheckOptions opts;
         if (args.help()) { opts.help = true; return opts; }
         args.expect_positional(2, 2, "two circuit files");
@@ -161,6 +165,7 @@ namespace qcanopy::cli {
         opts.rewriter.overlap = args.has("--overlap");
         opts.json = args.has("--json");
         opts.quiet = args.has("--quiet");
+        if (auto v = args.get("--device")) opts.device = parse_device("--device", *v);
         if (auto v = args.get("--stimulus")) opts.stimuli = parse_stimuli(*v);
         if (auto v = args.get("--count")) opts.count = static_cast<std::size_t>(parse_uint("--count", *v));
         if (auto v = args.get("--seed")) opts.seed = parse_uint("--seed", *v);
@@ -199,7 +204,8 @@ namespace qcanopy::cli {
         r.gates_a = a.size();
         r.gates_b = b.size();
 
-        const EquivalenceChecker checker(opts.tol);
+        const EquivalenceChecker checker(opts.tol, allow_gpu(opts.device));
+        r.used_gpu = checker.simulator().uses_gpu();
 
         // Step 2: let the prover shrink the pair to residuals with A ~ B iff res_A ~ res_B.
         Circuit a_mid = a, b_mid = b;

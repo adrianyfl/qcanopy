@@ -81,8 +81,10 @@ namespace qcanopy {
     class EquivalenceChecker {
     public:
         // tol bounds both the residual 2-norm and the phase difference (both scale-free,
-        // since states are normalized). Throws std::invalid_argument if tol <= 0.
-        explicit EquivalenceChecker(double tol = 1e-9);
+        // since states are normalized). allow_gpu is passed to the Simulator: the GPU is used
+        // if allowed and available (Simulator::gpu_available()). Throws std::invalid_argument
+        // if tol <= 0.
+        explicit EquivalenceChecker(double tol = 1e-9, bool allow_gpu = true);
 
         // Checks A against B on every state of `stimulus`, stopping at the first failure.
         // Throws std::invalid_argument if a.n != b.n, stimulus.num_qbits != a.n,

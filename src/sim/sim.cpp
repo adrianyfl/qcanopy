@@ -58,11 +58,21 @@ namespace qcanopy {
         return *this;
     }
 
-    Simulator::Simulator(bool allow_gpu) {
+    Simulator::Simulator(bool allow_gpu) : use_gpu_(allow_gpu && gpu_available()) {}
+
+    bool Simulator::built_with_cuda() {
 #ifdef QCANOPY_HAS_CUDA
-        use_gpu_ = allow_gpu && cuda::device_available();
+        return true;
 #else
-        (void)allow_gpu;   // unused in CPU-only builds; silences -Wunused-parameter
+        return false;
+#endif
+    }
+
+    bool Simulator::gpu_available() {
+#ifdef QCANOPY_HAS_CUDA
+        return cuda::device_available();
+#else
+        return false;
 #endif
     }
 

@@ -10,7 +10,8 @@
 //    is simulated: A ~ B iff residual_A ~ residual_B. If it fails (no Python, prover error,
 //    a residual gate the IR cannot hold), a warning is printed and step 3 checks A and B.
 // 3. The (residual) circuits are compared by EquivalenceChecker (equiv.hpp) on the stimulus
-//    batch selected by --stimulus / --count / --seed.
+//    batch selected by --stimulus / --count / --seed, on the GPU if one is detected unless
+//    --device says otherwise.
 // 4. The prover does not track global phase. So whenever it was used and the verdict is
 //    equivalent, A and B themselves are simulated on one Haar-random state to measure the
 //    phase. That run also guards against a wrong proof: if it disagrees, the verdict is
@@ -47,6 +48,7 @@ namespace qcanopy::cli {
         uint64_t seed = 759;
         double tol = 1e-9;
         bool rewrite = true;                                   // run the pair prover first
+        Device device = Device::Auto;                          // simulator backend (--device)
         RewriterConfig rewriter = default_rewriter_config();   // interpreter, run.py dir, --overlap
         bool json = false;
         bool quiet = false;
@@ -71,6 +73,7 @@ namespace qcanopy::cli {
         std::size_t gates_a = 0, gates_b = 0;          // as parsed
         std::size_t residual_a = 0, residual_b = 0;    // simulated in step 3 (= gates_* unless rewritten)
         std::size_t stimuli = 0;                       // batch size handed to the checker in step 3
+        bool used_gpu = false;                         // the simulator ran on the GPU
     };
 
     extern const char* const check_help;

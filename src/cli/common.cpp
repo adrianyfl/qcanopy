@@ -3,6 +3,7 @@
 #include "json.hpp"                // src/generator: json::quote
 #include "qcanopy/dataset_io.hpp"  // read_ir, write_ir, write_qasm
 #include "qcanopy/parser.hpp"
+#include "qcanopy/sim.hpp"
 
 #include <charconv>
 #include <cmath>
@@ -66,6 +67,24 @@ namespace qcanopy::cli {
         if (s == "qasm") return Format::Qasm;
         if (s == "ir") return Format::Ir;
         throw UsageError(key + " expects qasm or ir, got '" + s + "'");
+    }
+
+    Device parse_device(const std::string& key, const std::string& s) {
+        if (s == "auto") return Device::Auto;
+        if (s == "gpu") return Device::Gpu;
+        if (s == "cpu") return Device::Cpu;
+        throw UsageError(key + " expects auto, gpu or cpu, got '" + s + "'");
+    }
+
+    const char* device_name(bool gpu) { return gpu ? "gpu" : "cpu"; }
+
+    bool allow_gpu(Device device) {
+        if (device == Device::Cpu) return false;
+        if (device == Device::Gpu && !Simulator::gpu_available())
+            throw std::runtime_error(Simulator::built_with_cuda()
+                ? "--device gpu: no CUDA GPU detected"
+                : "--device gpu: this build has no CUDA support (CMake found no CUDA compiler); rebuild with CUDA or use --device cpu");
+        return true;
     }
 
     Circuit load_circuit(const std::string& path) {
