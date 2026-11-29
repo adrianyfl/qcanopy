@@ -87,6 +87,19 @@ namespace qcanopy::cli {
         return true;
     }
 
+    double predict_seconds(int qubits, std::size_t gates, std::size_t runs, bool gpu) {
+        const double amps = std::ldexp(1.0, qubits);
+        const double work = static_cast<double>(gates) * static_cast<double>(runs);
+        if (!gpu) return work * amps * cost::kCpuPerGateAmp;
+        return cost::kGpuPerCheck + work * (cost::kGpuPerGate + amps * cost::kGpuPerGateAmp);
+    }
+
+    bool choose_gpu(Device device, bool gpu_present, int qubits, std::size_t gates, std::size_t runs) {
+        if (device != Device::Auto) return device == Device::Gpu;
+        return gpu_present &&
+               predict_seconds(qubits, gates, runs, true) < predict_seconds(qubits, gates, runs, false);
+    }
+
     Circuit load_circuit(const std::string& path) {
         if (std::filesystem::path(path).extension() != ".json") return parse_qasm_file(path);
         std::ifstream in(path, std::ios::binary);

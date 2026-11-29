@@ -7,10 +7,13 @@ what is left. Each stage (parser, rewriter, simulator, test-case generator) can 
 be run on its own, or used as a C++ library.
 
 ```sh
-$ qcanopy check a.qasm b.qasm
+$ qcanopy check a.qasm b.qasm --rewrite on
 equivalent up to global phase e^{i*0} (proved by the rewriter in 3 steps)
   gates: 100 vs 101, left after rewriting 0 vs 0
 ```
+
+Without options, `check` picks the method, device and whether to rewrite from the
+circuits' size.
 
 ## Build
 
@@ -45,13 +48,12 @@ qcanopy check case-000003.a.qasm case-000003.b.qasm
 ```
 
 ```text
-NOT equivalent: stimulus #0 (haar) on the rewriter's residual: output is not a phase multiple of the input (deviation 1.3)
-  gates: 100 vs 101, left after rewriting 0 vs 1
-equivalent up to global phase e^{i*0} (proved by the rewriter in 3 steps)
-  gates: 100 vs 101, left after rewriting 0 vs 0
+NOT equivalent: Choi check: output is not a phase multiple of the input (deviation 1.4)
+equivalent up to global phase e^{i*0} (Choi check [cpu], deviation 1.6e-15; proof)
 ```
 
-Each pair's expected answer is in `generated/quickstart-qasm/manifest.jsonl`
+These circuits have 4 qubits, so `check` uses the exact Choi check and skips the
+rewriter. Add `--rewrite on` to see the rewriter at work. Each pair's expected answer is in `generated/quickstart-qasm/manifest.jsonl`
 (`expected_relation`). `qcanopy A B` is short for `qcanopy check A B`.
 
 ## Commands
@@ -77,44 +79,63 @@ commands with a yes/no answer use 1 for "no" (see below).
 qcanopy check A B [options]
 ```
 
-`check` runs four steps:
+`check` runs five steps:
 
 1. **Parse** both files. They must have the same number of qubits.
-2. **Rewrite.** The Python pair prover (`rewriting/run.py pair`) removes common
-   boundaries, gate/inverse pairs and verified library identities from both circuits.
-   If nothing is left, the pair is proved equivalent.
-3. **Simulate** whatever the rewriter left on a batch of input states (by default 8
-   Haar-random and 8 random product states). The leftovers are equivalent exactly when
-   the original circuits are, so only they need simulating.
-4. **Measure the phase.** The rewriter does not track global phase, so after an
+2. **Plan.** From the circuits' size, `check` predicts the cost of each option and
+   picks how to check them (see [below](#how-check-chooses)). Options override any
+   choice.
+3. **Rewrite** (when planned). The Python pair prover (`rewriting/run.py pair`) removes
+   common boundaries, gate/inverse pairs and verified library identities from both
+   circuits. If nothing is left, the pair is proved equivalent.
+4. **Check** whatever the rewriter left, with the Choi check or on 2 Haar-random input
+   states. The leftovers are equivalent exactly when the original circuits are.
+5. **Measure the phase.** The rewriter does not track global phase, so after an
    "equivalent" answer the full circuits are run on one random state to measure it.
    This run also catches a wrong rewriter proof.
 
 | Option | Meaning |
 |---|---|
-| `--stimulus LIST` | Input states, comma-separated (default `haar,product`): `haar`, `product`, `basis` (random basis states), `all-basis` (every basis state; at most 12 qubits) |
-| `--count N` | States per random kind (default 8) |
+| `--method M` | `auto` (default), `choi` (exact; one run on 2n qubits, so at most 16 qubits), or `states` (the input states below) |
+| `--stimulus LIST` | Input states, comma-separated (default `haar`): `haar`, `product`, `basis` (random basis states), `all-basis` (every basis state; at most 12 qubits). Implies `--method states` |
+| `--count N` | States per random kind (default 2). Implies `--method states` |
 | `--seed UINT64` | Seed for the random states (default 759) |
 | `--tol X` | Tolerance on the residual norm and phase (default 1e-9) |
-| `--device DEV` | Simulator backend: `auto` (default; the GPU if one is detected), `gpu` (fail if none), or `cpu` |
-| `--no-rewrite` | Skip the rewriter and simulate the full circuits |
-| `--overlap` | Let the rewriter try overlapping rule substitutions (slower, proves more) |
-| `--json` | Print the result as one JSON object |
+| `--device DEV` | Simulator backend: `auto` (default; the GPU if one is detected and it is predicted faster), `gpu` (fail if none), or `cpu` |
+| `--rewrite MODE` | Run the rewriter first: `auto` (default), `on` or `off`. `--no-rewrite` is short for `off` |
+| `--overlap` | Let the rewriter try overlapping rule substitutions (slower, proves more). Implies `--rewrite on` unless `--rewrite` is given |
+| `--json` | Print the result as one JSON object, including the `"method"`, `"device"` and `"rewriter"` used |
 | `--quiet` | Print nothing; report the answer by exit status only |
 
 **Exit status:** 0 equivalent, 1 not equivalent, 2 error.
+
+<a id="how-check-chooses"></a>**How `check` chooses.** The defaults come from the
+equivalence testbench (`profiling/equiv` on branch `profile/qcanopy`; run
+`Adrian-20261129-025433`, Ryzen 7 9700X and RTX 4070). A cost model fitted to its
+timings (`cost::` in [`src/cli/common.hpp`](src/cli/common.hpp)) predicts each option's
+time from the qubit and gate counts:
+
+| Choice | Rule | Why |
+|---|---|---|
+| Input states | 2 Haar-random states | On every hard non-equivalent case tested, 2 Haar states have a miss chance below 1e-12. Product states cost the same and catch less; basis states miss differences that are only phases |
+| Choi check | When predicted at most 0.05 s, or at most 2× the input states (never above 12 qubits) | Exact, but costs 4× per extra qubit. In practice: up to about 8 qubits with a GPU, about 4–6 on the CPU |
+| Device | Whichever is predicted faster | The GPU has a fixed cost per gate, so the CPU wins below about 13 qubits |
+| Rewriter | When a proof would save at least 1 s of simulation | It costs about 0.5 s to start (Python), and step 5 still simulates one state. In practice: CPU from about 18 qubits at 1,000 gates, GPU from about 22–24 |
+| Tolerance | 1e-9 | Rounding noise on equivalent pairs stayed below 1.3e-13 up to 10,000 gates; differences of 1e-8 in a rotation angle are still caught |
+
+The crossovers move on other hardware; every choice still gives a correct answer.
 
 **How sure is the answer?**
 
 - **Not equivalent** is always definitive. The output names the input state that
   told the circuits apart.
-- **Equivalent** is a proof when the rewriter proved it, or when `--stimulus all-basis`
-  passed. With random stimuli it means no state told the circuits apart; for
-  non-equivalent circuits that happens with probability zero (up to `--tol`). The
-  output says "not a proof" in this case.
+- **Equivalent** is a proof when it came from the Choi check, the rewriter, or
+  `--stimulus all-basis`. With random states it means no state told the circuits
+  apart; for non-equivalent circuits that happens with probability zero (up to
+  `--tol`). The output says "not a proof" in this case.
 
 **Without the rewriter.** If Python is missing or the rewriter fails, `check` prints a
-warning on stderr and simulates the full circuits, so the answer is still correct.
+warning on stderr and checks the full circuits, so the answer is still correct.
 `QCANOPY_PYTHON` sets the interpreter (default: the Python 3 found when CMake ran)
 and `QCANOPY_REWRITER` sets the directory holding `run.py` (default: `rewriting/` in
 this repository). The rewriter only runs on Linux and macOS.
@@ -179,7 +200,8 @@ the backend as for `check`. The state vector takes 2^n × 16 bytes of memory (16
 30 qubits).
 
 **GPU or CPU.** `check` and `sim` use the GPU automatically when the build has CUDA
-support and a CUDA device is present, and the CPU otherwise. `--device cpu` forces the
+support, a CUDA device is present, and the cost model predicts it is faster for the
+circuit (about 13 qubits and up); otherwise the CPU. `--device cpu` forces the
 CPU; `--device gpu` forces the GPU and exits with status 2 if it can't be used, saying
 whether the build lacks CUDA support or no device was found. The device used is shown
 as `[gpu]` / `[cpu]` in `check`'s result when it simulated, at the end of `sim`'s first
@@ -262,8 +284,10 @@ const qcanopy::EquivResult r =
 
 - The simulator runs one state at a time, on the CPU or one GPU. Batching states on the
   GPU and reusing shared computation across circuits are planned but not implemented yet.
-- The rewriter runs as a separate Python process (about 0.2–0.5 s per pair). For very
-  small circuits `check --no-rewrite` can be faster.
+- The rewriter runs as a separate Python process (about 0.5 s per pair), so `check`
+  only uses it on circuits large enough to gain from it (`--rewrite on` forces it).
+- The CPU simulator is single-threaded, and the cost model's constants come from one
+  machine.
 - The rewriter runs on Linux and macOS only; on Windows `check` always simulates the
   full circuits.
 

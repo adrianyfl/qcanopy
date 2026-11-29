@@ -39,8 +39,9 @@ namespace {
     void test_parse_defaults() {
         const CheckOptions o = parse({"a.qasm", "b.qasm"});
         CHECK(o.file_a == "a.qasm" && o.file_b == "b.qasm");
-        CHECK((o.stimuli == std::vector<std::string>{"haar", "product"}));
-        CHECK(o.count == 8 && o.tol == 1e-9 && o.rewrite && !o.json && !o.quiet && !o.help);
+        CHECK((o.stimuli == std::vector<std::string>{"haar"}));
+        CHECK(o.count == 2 && o.tol == 1e-9 && !o.json && !o.quiet && !o.help);
+        CHECK(o.method == Method::Auto && o.rewrite == RewriteMode::Auto && o.device == Device::Auto);
     }
 
     void test_parse_options() {
@@ -48,10 +49,18 @@ namespace {
                                       "--seed", "42", "--tol", "1e-6", "--no-rewrite", "--json"});
         CHECK(o.file_a == "a" && o.file_b == "b");
         CHECK((o.stimuli == std::vector<std::string>{"all-basis", "haar"}));  // duplicates dropped
-        CHECK(o.count == 3 && o.seed == 42 && o.tol == 1e-6 && !o.rewrite && o.json);
+        CHECK(o.count == 3 && o.seed == 42 && o.tol == 1e-6 && o.rewrite == RewriteMode::Off && o.json);
+        CHECK(o.method == Method::States);  // --stimulus / --count choose the input states
         CHECK(parse({"--help"}).help);
         CHECK(parse({"a", "--help", "--bogus"}).help);
         CHECK(parse({"a", "b", "--overlap"}).rewriter.overlap);
+        CHECK(parse({"a", "b", "--overlap"}).rewrite == RewriteMode::On);        // --overlap implies on
+        CHECK(parse({"a", "b", "--overlap", "--rewrite", "auto"}).rewrite == RewriteMode::Auto);
+        CHECK(parse({"a", "b", "--rewrite", "on"}).rewrite == RewriteMode::On);
+        CHECK(parse({"a", "b", "--rewrite", "off"}).rewrite == RewriteMode::Off);
+        CHECK(parse({"a", "b", "--method", "choi"}).method == Method::Choi);
+        CHECK(parse({"a", "b", "--method", "states"}).method == Method::States);
+        CHECK(parse({"a", "b", "--count", "4"}).method == Method::States);
         CHECK(parse({"a", "b"}).device == Device::Auto);
         CHECK(parse({"a", "b", "--device", "cpu"}).device == Device::Cpu);
         CHECK(parse({"a", "b", "--device", "gpu"}).device == Device::Gpu);
@@ -73,6 +82,12 @@ namespace {
         CHECK(rejects({"a", "b", "--json", "--quiet"}));
         CHECK(rejects({"a", "b", "--json", "--json"}));
         CHECK(rejects({"a", "b", "--overlap", "--no-rewrite"}));
+        CHECK(rejects({"a", "b", "--overlap", "--rewrite", "off"}));
+        CHECK(rejects({"a", "b", "--rewrite", "on", "--no-rewrite"}));
+        CHECK(rejects({"a", "b", "--rewrite", "maybe"}));
+        CHECK(rejects({"a", "b", "--method", "dense"}));
+        CHECK(rejects({"a", "b", "--method", "choi", "--stimulus", "haar"}));
+        CHECK(rejects({"a", "b", "--method", "choi", "--count", "4"}));
         CHECK(rejects({"a", "b", "--device", "tpu"}));
         CHECK(rejects({"a", "b", "--device"}));
     }
@@ -114,10 +129,17 @@ namespace {
         CHECK(threw);
     }
 
-    // A config whose interpreter does not exist, so the rewriter always fails.
+    // A config whose interpreter does not exist, so the rewriter, forced on, always fails.
     CheckOptions without_rewriter() {
         CheckOptions o;
+        o.rewrite = RewriteMode::On;
         o.rewriter.python = "/nonexistent/qcanopy-test-python";
+        return o;
+    }
+
+    CheckOptions with_rewriter() {
+        CheckOptions o;
+        o.rewrite = RewriteMode::On;
         return o;
     }
 
@@ -165,15 +187,92 @@ namespace {
     void test_fallback_when_rewriter_fails() {
         const Circuit a = qasm(2, "cx q[0],q[1];\n");
         const Circuit b = qasm(2, "h q[0];\nh q[1];\ncx q[1],q[0];\nh q[0];\nh q[1];\n");
-        const CheckOutcome r = check_circuits(a, b, without_rewriter());
+        CheckOptions o = without_rewriter();
+        o.method = Method::States;
+        const CheckOutcome r = check_circuits(a, b, o);
         CHECK(r.rewrite == RewriteStatus::Failed && !r.rewrite_error.empty());
-        CHECK(r.equiv.equivalent && !r.phase_measured);
-        CHECK(r.residual_a == 1 && r.residual_b == 5 && r.equiv.stimuli_checked == 16);
+        CHECK(r.equiv.equivalent && !r.phase_measured && !r.plan.choi);
+        CHECK(r.residual_a == 1 && r.residual_b == 5 && r.equiv.stimuli_checked == 2);
+    }
+
+    // The default on a small pair: the Choi check, on the CPU, without the rewriter.
+    void test_default_small_pair() {
+        const Circuit a = qasm(2, "gphase(0.25);\ncx q[0],q[1];\n");
+        const Circuit b = qasm(2, "h q[0];\nh q[1];\ncx q[1],q[0];\nh q[0];\nh q[1];\n");
+        CheckOutcome r = check_circuits(a, b, CheckOptions{});
+        CHECK(r.plan.choi && !r.plan.rewrite && !r.used_gpu);
+        CHECK(r.rewrite == RewriteStatus::Skipped && r.stimuli == 1);
+        CHECK(r.equiv.equivalent && std::abs(phase_of(r.equiv) - 0.25) < 1e-9);
+
+        r = check_circuits(a, qasm(2, "cz q[0],q[1];\n"), CheckOptions{});
+        CHECK(r.plan.choi && !r.equiv.equivalent && r.equiv.failing_kind == StimulusKind::Choi);
+
+        CheckOptions o;
+        o.method = Method::Choi;
+        bool threw = false;
+        try { check_circuits(qasm(17, ""), qasm(17, ""), o); } catch (const UsageError&) { threw = true; }
+        CHECK(threw);  // 34 qubits
+    }
+
+    // ---- plan_check: the automatic choices, from the testbench's cost model ----
+
+    void test_plan() {
+        const CheckOptions o{};
+        // Tiny: Choi on the CPU, even with a GPU (its fixed per-gate cost loses).
+        CheckPlan p = plan_check(2, 10, 10, o, true);
+        CHECK(p.choi && !p.gpu && !p.rewrite);
+        // 8 qubits, 1,000 gates each: Choi on the GPU if present (~0.03 s), states on the CPU if not
+        // (CPU Choi ~0.2 s against ~0.002 s for 2 states).
+        p = plan_check(8, 1000, 1000, o, true);
+        CHECK(p.choi && p.gpu && !p.rewrite);
+        p = plan_check(8, 1000, 1000, o, false);
+        CHECK(!p.choi && !p.gpu && !p.rewrite);
+        // 14 qubits, 1,000 gates: states, GPU faster than CPU.
+        p = plan_check(14, 1000, 1000, o, true);
+        CHECK(!p.choi && p.gpu && !p.rewrite);
+        CHECK(!plan_check(14, 1000, 1000, o, false).gpu);
+        // 20 qubits, 1,000 gates: on the CPU a proof saves ~3 s, so the rewriter runs; on the GPU
+        // one state costs ~0.2 s, less than the rewriter itself.
+        p = plan_check(20, 1000, 1000, o, false);
+        CHECK(!p.choi && !p.gpu && p.rewrite && p.seconds > 5.0);
+        p = plan_check(20, 1000, 1000, o, true);
+        CHECK(!p.choi && p.gpu && !p.rewrite);
+        // 24 qubits on the GPU: one state ~3 s, so the rewriter runs there too.
+        CHECK(plan_check(24, 1000, 1000, o, true).rewrite);
+
+        // Options override the model.
+        CheckOptions f;
+        f.device = Device::Cpu;
+        CHECK(!plan_check(20, 1000, 1000, f, true).gpu);
+        f.device = Device::Gpu;
+        CHECK(plan_check(2, 10, 10, f, true).gpu);
+        f = CheckOptions{};
+        f.rewrite = RewriteMode::Off;
+        CHECK(!plan_check(20, 1000, 1000, f, false).rewrite);
+        f.rewrite = RewriteMode::On;
+        CHECK(plan_check(2, 10, 10, f, false).rewrite);
+        f.method = Method::States;
+        CHECK(!plan_check(2, 10, 10, f, false).choi);
+        f.method = Method::Choi;
+        CHECK(plan_check(12, 1000, 1000, f, false).choi);
+        bool threw = false;
+        try { plan_check(17, 10, 10, f, false); } catch (const UsageError&) { threw = true; }
+        CHECK(threw);
+        // Never Choi automatically on a large width, however few gates.
+        CHECK(!plan_check(kAutoChoiMaxQubits + 1, 0, 0, CheckOptions{}, true).choi);
+
+        // The cost model itself: CPU linear in amplitudes; GPU has a fixed cost per gate.
+        CHECK(std::abs(predict_seconds(20, 2000, 1, false) - 3.1) < 0.2);   // measured 3.1 s
+        CHECK(predict_seconds(12, 2000, 1, true) > predict_seconds(12, 2000, 1, false));
+        CHECK(predict_seconds(16, 2000, 1, true) < predict_seconds(16, 2000, 1, false));
+        CHECK(choose_gpu(Device::Auto, true, 20, 2000, 1) && !choose_gpu(Device::Auto, false, 20, 2000, 1));
+        CHECK(!choose_gpu(Device::Auto, true, 4, 2000, 1) && choose_gpu(Device::Gpu, true, 4, 2000, 1));
     }
 
     void test_no_rewrite() {
         CheckOptions o;
-        o.rewrite = false;
+        o.rewrite = RewriteMode::Off;
+        o.method = Method::States;
         o.stimuli = {"all-basis"};
         const CheckOutcome r = check_circuits(qasm(1, "gphase(0.25);\nh q[0];\n"), qasm(1, "h q[0];\n"), o);
         CHECK(r.rewrite == RewriteStatus::Skipped && r.equiv.equivalent && r.stimuli == 2);
@@ -187,7 +286,7 @@ namespace {
         // rz(0.3) rz(-0.3) is an inverse pair; the rest matches structurally.
         const Circuit a = qasm(2, "gphase(0.25);\nh q[0];\nrz(0.3) q[1];\nrz(-0.3) q[1];\ncx q[0],q[1];\n");
         const Circuit b = qasm(2, "h q[0];\ncx q[0],q[1];\n");
-        const CheckOutcome r = check_circuits(a, b, CheckOptions{});
+        const CheckOutcome r = check_circuits(a, b, with_rewriter());
         CHECK(r.rewrite == RewriteStatus::Proved && r.proof_steps > 0);
         CHECK(r.equiv.equivalent && r.residual_a == 0 && r.residual_b == 0 && r.stimuli == 0);
         CHECK(r.phase_measured && std::abs(phase_of(r.equiv) - 0.25) < 1e-9);  // phase from the full run
@@ -196,7 +295,8 @@ namespace {
     void test_rewriter_residual_not_equivalent() {
         const Circuit a = qasm(2, "h q[0];\ncx q[0],q[1];\nt q[0];\n");
         const Circuit b = qasm(2, "h q[0];\ncx q[0],q[1];\nz q[0];\n");
-        CheckOptions o;
+        CheckOptions o = with_rewriter();
+        o.method = Method::States;
         o.stimuli = {"all-basis"};
         const CheckOutcome r = check_circuits(a, b, o);
         CHECK(r.rewrite == RewriteStatus::Inconclusive);
@@ -208,7 +308,7 @@ namespace {
         // s s vs z: the prover may or may not prove this, but the verdict and phase must hold.
         const Circuit a = qasm(2, "gphase(-0.5);\nh q[0];\ns q[1];\ns q[1];\ncx q[0],q[1];\n");
         const Circuit b = qasm(2, "h q[0];\nz q[1];\ncx q[0],q[1];\n");
-        const CheckOutcome r = check_circuits(a, b, CheckOptions{});
+        const CheckOutcome r = check_circuits(a, b, with_rewriter());
         CHECK(r.rewrite == RewriteStatus::Proved || r.rewrite == RewriteStatus::Inconclusive);
         CHECK(r.residual_a < a.size());
         CHECK(r.equiv.equivalent && r.phase_measured && !r.rewriter_contradicted);
@@ -216,15 +316,16 @@ namespace {
     }
 
     void test_rewriter_overlap() {
-        CheckOptions o;
+        CheckOptions o = with_rewriter();
         o.rewriter.overlap = true;
         const CheckOutcome r = check_circuits(qasm(2, "cx q[0],q[1];\n"), qasm(2, "cz q[0],q[1];\n"), o);
         CHECK(r.rewrite != RewriteStatus::Skipped && !r.equiv.equivalent);
     }
 #endif
 
-    // --device: cpu never uses the GPU, auto uses it exactly when one is available, and gpu
-    // either uses it or fails before doing any work. Covers both machine types.
+    // --device: cpu never uses the GPU, auto does not use it for a tiny pair (plan_check covers
+    // larger ones), and gpu either uses it or fails before doing any work. Covers both machine
+    // types.
     void test_device() {
         const Circuit a = qasm(2, "cx q[0],q[1];\n");
         const Circuit b = qasm(2, "h q[0];\nh q[1];\ncx q[1],q[0];\nh q[0];\nh q[1];\n");
@@ -236,7 +337,7 @@ namespace {
 
         o.device = Device::Auto;
         r = check_circuits(a, b, o);
-        CHECK(r.equiv.equivalent && r.used_gpu == Simulator::gpu_available());
+        CHECK(r.equiv.equivalent && !r.used_gpu);
 
         o.device = Device::Gpu;
         if (Simulator::gpu_available()) {
@@ -268,6 +369,8 @@ int main() {
     test_build_stimulus();
     test_parse_pair_proof();
     test_fallback_when_rewriter_fails();
+    test_default_small_pair();
+    test_plan();
     test_no_rewrite();
 #if QCANOPY_TEST_HAVE_PYTHON
     test_rewriter_proves();
