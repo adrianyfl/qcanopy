@@ -1,0 +1,29 @@
+# QCEC on structured benchmark pairs: MQT Bench algorithms and the Feynman arithmetic
+# suite, built by profiling/benchmarks/build_pairs.py with
+# profiling/benchmarks/suites/structured.toml. Sources: profiling/benchmarks/SOURCES.md.
+#
+# Goal: find how far QCEC scales in qubits and gates on circuits with real structure.
+# Each series (suite x family x variant) runs smallest first. After 2 timeouts at one size
+# (a check that ends with only a "probably" answer after using the whole budget counts as
+# a timeout), its larger sizes are skipped; out of memory at one size skips its larger
+# sizes too.
+name = "structured"
+repeats = 1
+timeout = 300.0          # per check; hard kill at 1.5 * 300 + 10 s
+warmup = true
+skip_after_timeouts = 2
+memory_limit_gb = 11     # per check, so a blow-up fails one check, not the whole container
+
+[datasets]
+paths = ["generated/benchmarks/structured"]
+
+# QCEC defaults: alternating, simulation and ZX checkers in parallel, construction off.
+[strategies.default]
+
+# The same without the ZX checker. In the default mode, once ZX reports
+# "probably_not_equivalent" (it could not rewrite the miter to identity, which is common on
+# compiled or routed circuits) and the 16 random simulations agree, QCEC stops with
+# no_information without waiting for the alternating checker. With ZX off, the alternating
+# checker gets the whole budget and often decides those pairs.
+[strategies.no_zx]
+run_zx_checker = false

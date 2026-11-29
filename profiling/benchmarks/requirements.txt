@@ -1,0 +1,6 @@
+# Benchmark-pair builder (build_pairs.py). Kept separate from profiling/qcec/requirements.txt:
+# mqt.bench pulls a different mqt.core than the pinned mqt.qcec. Versions are recorded in
+# every manifest header; bump deliberately.
+mqt.bench==2.4.0
+qiskit==2.6.2
+qiskit-qasm3-import==0.6.0

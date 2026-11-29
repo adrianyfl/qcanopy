@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Profile MQT QCEC on circuit pairs produced by ``qcanopy_generate``.
+"""Profile MQT QCEC on circuit pairs produced by ``qcanopy_generate`` or prebuilt
+benchmark datasets (``profiling/benchmarks/build_pairs.py``, listed under ``[datasets]``).
 
 Subcommands
 -----------
@@ -17,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import fnmatch
 import hashlib
 import itertools
 import json
@@ -51,7 +53,9 @@ ENUM_OPTIONS = {
     "alternating_scheme": "ApplicationScheme", "construction_scheme": "ApplicationScheme",
     "simulation_scheme": "ApplicationScheme", "state_type": "StateType",
 }
-OUTCOMES = ("correct", "probable", "incorrect", "inconclusive", "timeout", "error", "skipped")
+# wrong_hint: a non-decisive answer ("probably ...") pointing the wrong way, e.g. the ZX checker's
+# "probably_not_equivalent" left over after the exact checkers ran out of time.
+OUTCOMES = ("correct", "probable", "incorrect", "wrong_hint", "inconclusive", "timeout", "error", "skipped")
 
 
 # --------------------------------------------------------------------------- sweep
@@ -64,6 +68,12 @@ def load_sweep(path: Path) -> dict[str, Any]:
         sys.exit(f"sweep: unknown [generator] keys: {sorted(unknown)}")
     if not sweep.get("strategies"):
         sweep["strategies"] = {"default": {}}
+    if "datasets" in sweep:
+        if gen:
+            sys.exit("sweep: use either [generator] or [datasets], not both")
+        ds = sweep["datasets"]
+        if not isinstance(ds.get("paths"), list) or not ds["paths"]:
+            sys.exit("sweep: [datasets] needs paths = [\"<dir or glob>\", ...]")
     sweep.setdefault("name", path.stem)
     sweep.setdefault("repeats", 1)
     sweep.setdefault("timeout", 60.0)
@@ -97,14 +107,49 @@ def grid(gen: dict[str, Any], pair_gate_budget: int | None = None) -> list[dict[
     return sorted(configs, key=lambda c: c.get("gates", 100))  # stable: keeps TOML order otherwise
 
 
+def is_external(cfg: dict[str, Any]) -> bool:
+    """True for prebuilt benchmark datasets, whose series scale in qubits (gates follow)."""
+    return "family" in cfg
+
+
+def series_key(cfg: dict[str, Any], strategy: str) -> tuple:
+    return (strategy, cfg.get("suite"), cfg["family"], cfg.get("variant"))
+
+
 def skip_group(cfg: dict[str, Any], strategy: str) -> tuple:
-    """Everything that identifies a scaling series except the gate count."""
+    """Everything that identifies a timeout-scaling series except its scale (see skip_scale)."""
+    if is_external(cfg):
+        return series_key(cfg, strategy)
     return (strategy, *sorted((k, str(v)) for k, v in cfg.items() if k not in ("gates", "pairs")))
+
+
+def skip_scale(cfg: dict[str, Any]) -> tuple[int, str]:
+    """(value, unit) that timeout auto-skip orders by: gate count, or qubits for benchmarks."""
+    return (cfg.get("qubits", 4), "qubits") if is_external(cfg) else (cfg.get("gates", 100), "gates")
 
 
 def oom_group(cfg: dict[str, Any], strategy: str) -> tuple:
     """Everything that identifies a qubit-scaling series (same gate count) except the qubit count."""
+    if is_external(cfg):
+        return series_key(cfg, strategy)
     return (strategy, *sorted((k, str(v)) for k, v in cfg.items() if k not in ("qubits", "pairs")))
+
+
+def find_datasets(spec: dict[str, Any]) -> list[Path]:
+    """Dataset dirs (each with manifest.jsonl) named by [datasets]: paths, include, exclude, max_qubits."""
+    found: set[Path] = set()
+    for pat in spec["paths"]:
+        for d in sorted(REPO.glob(pat)) if any(c in pat for c in "*?[") else [REPO / pat]:
+            if (d / "manifest.jsonl").exists():
+                found.add(d)
+            elif d.is_dir():
+                found.update(m.parent for m in d.glob("*/manifest.jsonl"))
+    inc, exc = spec.get("include", ["*"]), spec.get("exclude", [])
+    keep = [d for d in found if any(fnmatch.fnmatch(d.name, i) for i in inc)
+            and not any(fnmatch.fnmatch(d.name, e) for e in exc)]
+    if not keep:
+        sys.exit(f"sweep: [datasets] matched no dataset directories: {spec['paths']}")
+    return keep
 
 
 def is_oom(rec: dict[str, Any]) -> bool:
@@ -115,7 +160,8 @@ def is_oom(rec: dict[str, Any]) -> bool:
     """
     err = rec.get("error") or ""
     return rec.get("status") == "error" and (
-        "exit code -9" in err or "MemoryError" in err or "bad_alloc" in err)
+        "exit code -9" in err or "MemoryError" in err or "bad_alloc" in err
+        or "memory limit" in err)
 
 
 # Strategy keys consumed by the profiler instead of being passed to mqt.qcec.verify.
@@ -200,9 +246,15 @@ def _decided_by(result_json: dict, equivalence: str) -> str:
 _WARM: tuple | None = None
 
 
-def _worker(conn, a_path: str, b_path: str, options: dict, timeout: float, warmup: bool) -> None:
+def _worker(conn, a_path: str, b_path: str, options: dict, timeout: float, warmup: bool,
+            mem_limit_gb: float | None = None) -> None:
     import resource
     from time import perf_counter
+    if mem_limit_gb:
+        # Cap this check's address space so a blow-up fails one check (bad_alloc) instead of
+        # making the kernel OOM killer take down the whole container.
+        cap = int(mem_limit_gb * (1 << 30))
+        resource.setrlimit(resource.RLIMIT_AS, (cap, cap))
     try:
         from mqt import qcec
         from mqt.core import load
@@ -288,8 +340,16 @@ def classify(expected: str, rec: dict, timeout: float) -> str:
     if rel is None:
         return "timeout" if timeout > 0 and rec["wall_s"] >= 0.98 * timeout else "inconclusive"
     if rel != expected:
-        return "incorrect"
+        return "incorrect" if decisive else "wrong_hint"
     return "correct" if decisive else "probable"
+
+
+def undecided_at_timeout(rec: dict, timeout: float) -> bool:
+    """No decisive verdict and the time budget used up: counts as a timeout for auto-skip."""
+    if rec["outcome"] == "timeout":
+        return True
+    return (rec["outcome"] in ("probable", "wrong_hint") and timeout > 0
+            and (rec.get("wall_s") or 0) >= 0.98 * timeout)
 
 
 # --------------------------------------------------------------------------- run
@@ -332,7 +392,7 @@ def cmd_run(args: argparse.Namespace) -> None:
     if args.repeats is not None:
         sweep["repeats"] = args.repeats
     generator = Path(args.generator)
-    if not generator.exists():
+    if "datasets" not in sweep and not generator.exists():
         sys.exit(f"generator not found: {generator}\nBuild it first: cmake --build build")
 
     if args.resume:
@@ -351,6 +411,7 @@ def cmd_run(args: argparse.Namespace) -> None:
         if meta["versions"] != versions:
             sys.exit(f"--resume: run used {meta['versions']} but this environment has {versions}")
         meta.setdefault("resumed", []).append(dt.datetime.now().isoformat(timespec="seconds"))
+        sweep = meta["sweep"]
     else:
         meta = {
             "schema": 1,
@@ -363,12 +424,38 @@ def cmd_run(args: argparse.Namespace) -> None:
             "jobs": args.jobs,
             "generator": str(generator),
         }
+    if args.memory_limit:
+        sweep["memory_limit_gb"] = args.memory_limit   # recorded in run.json, kept on --resume
+    if sweep.get("memory_limit_gb"):
+        print(f"[qcec-profile] memory limit per check: {sweep['memory_limit_gb']} GB")
     (run_dir / "run.json").write_text(json.dumps(meta, indent=2))
 
-    # 1. Generate datasets.
+    # 1. Generate datasets, or copy prebuilt ones into the run (smallest first).
     datasets = []
-    configs = grid(sweep.get("generator", {}), sweep.get("pair_gate_budget"))
     print(f"[qcec-profile] run dir: {run_dir}")
+    if "datasets" in sweep:
+        spec = sweep["datasets"]
+        found = []
+        for d in find_datasets(spec):
+            header, _ = read_manifest(d)
+            cfg = dict(header["config"])
+            if cfg.get("qubits", 0) <= spec.get("max_qubits", 1 << 30):
+                found.append((d, cfg))
+        found.sort(key=lambda dc: (dc[1].get("qubits", 0), dc[1].get("gates", 0), dc[0].name))
+        names = [d.name for d, _ in found]
+        if len(set(names)) != len(names):
+            sys.exit("sweep: two [datasets] directories share a name; give them distinct names")
+        for d, cfg in found:
+            dest = run_dir / "datasets" / d.name
+            if not (dest / "manifest.jsonl").exists():
+                shutil.rmtree(dest, ignore_errors=True)
+                shutil.copytree(d, dest)
+            _, cases = read_manifest(dest)
+            datasets.append((d.name, cfg, cases))
+        meta.setdefault("datasets_from", sorted({str(d.parent.relative_to(REPO)) for d, _ in found}))
+        (run_dir / "run.json").write_text(json.dumps(meta, indent=2))
+        print(f"[qcec-profile] {len(datasets)} prebuilt datasets", flush=True)
+    configs = [] if "datasets" in sweep else grid(sweep.get("generator", {}), sweep.get("pair_gate_budget"))
     for i, cfg in enumerate(configs, 1):
         ds = dataset_id(cfg)
         print(f"[qcec-profile] generating {i}/{len(configs)}: {ds} ({cfg.get('pairs', 32)} pairs)", flush=True)
@@ -415,13 +502,14 @@ def cmd_run(args: argparse.Namespace) -> None:
     if results_path.exists() and skip_after:
         for l in results_path.read_text().splitlines():
             r = json.loads(l) if l.strip() else None
-            if r and r["outcome"] == "timeout":
-                task = next(t for t in tasks if t["key"] == r["key"])
+            task = next((t for t in tasks if r and t["key"] == r["key"]), None)
+            if task and undecided_at_timeout(r, strategy_timeouts(sweep, task["options"])[0]):
                 g = skip_group(task["cfg"], task["strategy"])
-                timeouts_at.setdefault(g, {}).setdefault(r["gates"], 0)
-                timeouts_at[g][r["gates"]] += 1
-                if timeouts_at[g][r["gates"]] >= skip_after:
-                    skip_above[g] = min(skip_above.get(g, r["gates"]), r["gates"])
+                sc = skip_scale(task["cfg"])[0]
+                timeouts_at.setdefault(g, {}).setdefault(sc, 0)
+                timeouts_at[g][sc] += 1
+                if timeouts_at[g][sc] >= skip_after:
+                    skip_above[g] = min(skip_above.get(g, sc), sc)
     running: dict[Any, tuple] = {}
     n_done, n_total, t_start = 0, len(pending), time.perf_counter()
     bad = 0
@@ -432,21 +520,23 @@ def cmd_run(args: argparse.Namespace) -> None:
             out.write(json.dumps(rec) + "\n")
             out.flush()
             n_done += 1
-            if skip_after and rec["outcome"] == "timeout":
+            if skip_after and undecided_at_timeout(rec, strategy_timeouts(sweep, task["options"])[0]):
                 g = skip_group(task["cfg"], task["strategy"])
+                sc, unit = skip_scale(task["cfg"])
                 cnt = timeouts_at.setdefault(g, {})
-                cnt[rec["gates"]] = cnt.get(rec["gates"], 0) + 1
-                if cnt[rec["gates"]] >= skip_after and rec["gates"] < skip_above.get(g, float("inf")):
-                    skip_above[g] = rec["gates"]
-                    print(f"\n[qcec-profile] {task['strategy']}: {cnt[rec['gates']]} timeouts at "
-                          f"{rec['gates']} gates; skipping the rest of this series from {rec['gates']} gates up",
+                cnt[sc] = cnt.get(sc, 0) + 1
+                if cnt[sc] >= skip_after and sc < skip_above.get(g, float("inf")):
+                    skip_above[g] = sc
+                    print(f"\n[qcec-profile] {task['strategy']}: {cnt[sc]} timeouts at {sc} {unit} "
+                          f"({task['dataset']}); skipping the rest of this series from {sc} {unit} up",
                           flush=True)
             if skip_oom and is_oom(rec):
                 g = oom_group(task["cfg"], task["strategy"])
                 if rec["qubits"] < oom_at.get(g, float("inf")):
                     oom_at[g] = rec["qubits"]
-                    print(f"\n[qcec-profile] {task['strategy']}: out of memory at {rec['qubits']} qubits, "
-                          f"{rec['gates']} gates; skipping higher qubit counts at {rec['gates']} gates",
+                    where = (f"in {task['dataset']}; skipping larger sizes of this series" if is_external(task["cfg"])
+                             else f"{rec['gates']} gates; skipping higher qubit counts at {rec['gates']} gates")
+                    print(f"\n[qcec-profile] {task['strategy']}: out of memory at {rec['qubits']} qubits, {where}",
                           flush=True)
             if rec["outcome"] in ("incorrect", "error"):
                 bad += 1
@@ -463,13 +553,15 @@ def cmd_run(args: argparse.Namespace) -> None:
             while queue and len(running) < args.jobs:
                 task = queue.pop(0)
                 limit = skip_above.get(skip_group(task["cfg"], task["strategy"]))
-                if limit is not None and task["cfg"].get("gates", 100) >= limit:
-                    finish(task, {"status": "skipped", "error": f"timed out at {limit} gates"})
+                sc, unit = skip_scale(task["cfg"])
+                if limit is not None and sc >= limit:
+                    finish(task, {"status": "skipped", "error": f"timed out at {limit} {unit}"})
                     continue
                 q_oom = oom_at.get(oom_group(task["cfg"], task["strategy"]))
                 if q_oom is not None and task["cfg"].get("qubits", 4) > q_oom:
-                    finish(task, {"status": "skipped",
-                                  "error": f"out of memory at {q_oom} qubits, {task['cfg'].get('gates', 100)} gates"})
+                    msg = (f"out of memory at {q_oom} qubits" if is_external(task["cfg"]) else
+                           f"out of memory at {q_oom} qubits, {task['cfg'].get('gates', 100)} gates")
+                    finish(task, {"status": "skipped", "error": msg})
                     continue
                 ds_dir = run_dir / "datasets" / task["dataset"]
                 timeout, hard = strategy_timeouts(sweep, task["options"])
@@ -477,7 +569,7 @@ def cmd_run(args: argparse.Namespace) -> None:
                 p = ctx.Process(target=_worker, args=(
                     child, str(ds_dir / task["case"]["files"]["a"]), str(ds_dir / task["case"]["files"]["b"]),
                     {k: v for k, v in task["options"].items() if k not in PROFILER_KEYS},
-                    timeout, sweep.get("warmup", True)), daemon=True)
+                    timeout, sweep.get("warmup", True), sweep.get("memory_limit_gb")), daemon=True)
                 p.start()
                 child.close()
                 running[parent] = (p, task, time.perf_counter(), hard)
@@ -488,7 +580,11 @@ def cmd_run(args: argparse.Namespace) -> None:
                     payload = conn.recv()
                 except EOFError:
                     p.join(5)
-                    payload = {"status": "error", "error": f"worker died (exit code {p.exitcode})"}
+                    err = f"worker died (exit code {p.exitcode})"
+                    if p.exitcode == -6 and sweep.get("memory_limit_gb"):
+                        # A bad_alloc in one of QCEC's C++ threads ends in std::terminate.
+                        err += f"; probably hit the {sweep['memory_limit_gb']} GB memory limit"
+                    payload = {"status": "error", "error": err}
                 conn.close()
                 p.join(5)
                 finish(task, payload)
@@ -520,7 +616,10 @@ def make_record(task: dict, payload: dict, run_dir: Path, timeout: float) -> dic
         "prefix_fraction": cfg.get("prefix_fraction", 0.5),
         "expected": case["expected_relation"],
         "transform": case.get("transform", {}).get("kind"),
-        "a_gates": sharing.get("raw", {}).get("a_gates"), "b_gates": sharing.get("raw", {}).get("b_gates"),
+        "a_gates": sharing.get("raw", {}).get("a_gates", case.get("gates", {}).get("a")),
+        "b_gates": sharing.get("raw", {}).get("b_gates", case.get("gates", {}).get("b")),
+        **{k: cfg[k] for k in ("suite", "family", "variant", "size") if k in cfg},
+        **({"label": case["verification"].get("status")} if is_external(cfg) and "verification" in case else {}),
         "raw_prefix": sharing.get("raw", {}).get("common_prefix_fraction"),
         "norm_prefix": sharing.get("normalized", {}).get("common_prefix_fraction"),
         "norm_a_gates": sharing.get("normalized", {}).get("a_gates"),
@@ -568,7 +667,7 @@ def print_summary(run_dir: Path) -> None:
     v = meta["versions"]
     print(f"\n== MQT QCEC profile: {meta['sweep']['name']}  (qcec {v['mqt.qcec']}, mqt.core {v['mqt.core']}) ==")
     sw = max(10, *(len(s) + 2 for s in strategies))
-    hdr = f"{'strategy':<{sw}}{'checks':>7}{'correct':>8}{'prob':>6}{'WRONG':>6}{'incon':>6}{'t/o':>5}{'err':>5}{'skip':>5}" \
+    hdr = f"{'strategy':<{sw}}{'checks':>7}{'correct':>8}{'prob':>6}{'WRONG':>6}{'hint':>5}{'incon':>6}{'t/o':>5}{'err':>5}{'skip':>5}" \
           f"{'median':>10}{'p90':>10}{'max':>10}{'total':>10}"
     print(hdr)
     print("-" * len(hdr))
@@ -578,13 +677,34 @@ def print_summary(run_dir: Path) -> None:
             continue
         c = {o: sum(r["outcome"] == o for r in rs) for o in OUTCOMES}
         ts = [r["wall_s"] for r in rs if r.get("wall_s") is not None]
-        print(f"{s:<{sw}}{len(rs):>7}{c['correct']:>8}{c['probable']:>6}{c['incorrect']:>6}{c['inconclusive']:>6}"
+        print(f"{s:<{sw}}{len(rs):>7}{c['correct']:>8}{c['probable']:>6}{c['incorrect']:>6}{c['wrong_hint']:>5}{c['inconclusive']:>6}"
               f"{c['timeout']:>5}{c['error']:>5}{c['skipped']:>5}{fmt_t(_q(ts, .5)):>10}{fmt_t(_q(ts, .9)):>10}"
               f"{fmt_t(max(ts) if ts else None):>10}{fmt_t(sum(ts)):>10}")
 
+    if any("family" in r for r in recs):
+        print("\nverify time by benchmark (equivalent pair / slowest non-equivalent pair)")
+        keys = sorted({(r.get("suite", ""), r["family"], r.get("variant", ""), r["qubits"]) for r in recs
+                       if "family" in r})
+        print(f"{'suite':<9}{'family':<26}{'variant':<8}{'qubits':>7}{'B gates':>9}"
+              + "".join(f"{s[:21]:>22}" for s in strategies))
+        for su, fam, var, q in keys:
+            rs = [r for r in recs if (r.get("suite", ""), r.get("family"), r.get("variant", ""), r["qubits"])
+                  == (su, fam, var, q)]
+            bg = max((r.get("b_gates") or 0) for r in rs)
+            row = f"{su:<9}{fam[:25]:<26}{var:<8}{q:>7}{bg:>9}"
+            for s in strategies:
+                eq = [r for r in rs if r["strategy"] == s and r["expected"] == "equivalent"]
+                ne = [r for r in rs if r["strategy"] == s and r["expected"] != "equivalent"]
+                cell = lambda xs: ("skip" if xs and all(r["outcome"] == "skipped" for r in xs) else  # noqa: E731
+                                   "t/o" if any(r["outcome"] == "timeout" for r in xs) else
+                                   "err" if any(r["outcome"] == "error" for r in xs) else
+                                   fmt_t(max(r["wall_s"] for r in xs)) if xs and all(r.get("wall_s") is not None for r in xs)
+                                   else "-")
+                row += f"{cell(eq) + ' / ' + cell(ne):>22}"
+            print(row)
     # Median wall time per (qubits, gates) x strategy.
     points = sorted({(r["qubits"], r["gates"]) for r in recs})
-    if len(points) > 1:
+    if len(points) > 1 and not any("family" in r for r in recs):
         print("\nmedian verify time by size")
         print(f"{'qubits':>7}{'gates':>7}" + "".join(f"{s[:13]:>14}" for s in strategies))
         for q, g in points:
@@ -595,7 +715,7 @@ def print_summary(run_dir: Path) -> None:
                 row += f"{fmt_t(statistics.median(ts)) if ts else '-':>14}"
             print(row)
 
-    flagged = [r for r in recs if r["outcome"] in ("incorrect", "error", "timeout")]
+    flagged = [r for r in recs if r["outcome"] in ("incorrect", "wrong_hint", "error", "timeout")]
     if flagged:
         print(f"\nflagged checks ({len(flagged)}):")
         for r in flagged[:20]:
@@ -608,7 +728,7 @@ def print_summary(run_dir: Path) -> None:
 # --------------------------------------------------------------------------- report
 REPORT_FIELDS = ("dataset", "case_id", "strategy", "repeat", "qubits", "gates", "gate_set", "angle_mode",
                  "prefix_fraction", "expected", "transform", "a_gates", "b_gates", "norm_a_gates", "norm_b_gates",
-                 "raw_prefix", "norm_prefix",
+                 "raw_prefix", "norm_prefix", "suite", "family", "variant", "size", "label",
                  "files", "status", "equivalence", "outcome", "wall_s", "load_s", "preprocessing_s", "check_s",
                  "cpu_s", "peak_rss_mb", "rss_delta_mb", "decided_by", "simulations_performed", "error")
 
@@ -641,6 +761,8 @@ def main() -> None:
     r.add_argument("--timeout", type=float, help="override sweep timeout (seconds)")
     r.add_argument("--repeats", type=int, help="override sweep repeats")
     r.add_argument("--resume", help="continue an interrupted run directory")
+    r.add_argument("--memory-limit", type=float, metavar="GB",
+                   help="cap each check's address space (sweep key memory_limit_gb); also applies on --resume")
     for name, hlp in (("report", "render report.html"), ("summary", "print terminal summary")):
         s = sub.add_parser(name, help=hlp)
         s.add_argument("run_dir", nargs="?", help="run directory (default: latest)")

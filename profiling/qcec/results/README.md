@@ -1,5 +1,12 @@
 # QCEC profiling results
 
+| Run | What | Write-up |
+| --- | --- | --- |
+| `20261126-164522-structured` | QCEC defaults and QCEC without ZX on 1,134 labeled pairs built from MQT Bench and the Feynman suite (4–384 qubits): how far QCEC scales on structured circuits | [its README](20261126-164522-structured/README.md) |
+| `20261114-032142-gate-scaling`, `20261114-033901-gate-scaling-nolimit` | the simulation checker alone on random pairs from `qcanopy_generate` | below |
+
+## Random pairs (gate scaling)
+
 Two runs of the MQT QCEC 3.12.0 **simulation checker** on random circuit pairs from
 `qcanopy_generate` (mixed gate set, mixed angles, 50% shared prefix, half equivalent and
 half non-equivalent). Each run directory has:
@@ -14,7 +21,7 @@ half non-equivalent). Each run directory has:
 The generated QASM circuits are not committed. Running the same sweep file regenerates them
 exactly, because the generator is deterministic for a given seed and commit (`bfe229b`).
 
-## Setup
+### Setup
 
 - AMD Ryzen 7 9700X (8 cores, 16 threads), Docker on WSL2, container capped at 14 GB of memory.
 - One check at a time (`--jobs 1`). The simulation checker runs 16 random-input simulations
@@ -28,7 +35,7 @@ exactly, because the generator is deterministic for a given seed and commit (`bf
 
 Base gate counts are 100, 300, 1k, 3k and 10k per circuit (a pair has about twice that).
 
-## Results (no-timeout run)
+### Results (no-timeout run)
 
 Median simulation time, equivalent / non-equivalent pairs:
 
@@ -46,7 +53,7 @@ Median simulation time, equivalent / non-equivalent pairs:
 "Skipped" means the profiler did not run the check because a lower qubit count had already
 run out of memory at that gate count.
 
-## Findings
+### Findings
 
 - **Optimization is negligible.** QCEC's preprocessing takes 3–19 ms at every size; simulation
   ranges from milliseconds to hours.
@@ -61,10 +68,12 @@ run out of memory at that gate count.
   basis-state inputs, which can miss a difference such as an X applied to a qubit already in
   |±⟩. The first-run case was confirmed by hand; the other two have not been checked.
 - These are worst-case inputs for this checker. QCEC's default configuration (with the
-  alternating checker) has not been profiled on these pairs yet.
+  alternating checker) has not been profiled on these random pairs; the structured run uses it.
 
-## Regenerating the charts
+### Regenerating the charts
 
 ```sh
 python profiling/qcec/progress_chart.py profiling/qcec/results/<run dir>
+# structured run: one chart per strategy
+python profiling/qcec/bench_chart.py profiling/qcec/results/20261126-164522-structured --strategy default
 ```

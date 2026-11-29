@@ -71,6 +71,7 @@ hard_timeout = 100.0   # the worker is killed after this (default 1.5 * timeout 
 warmup = true          # untimed tiny check in each worker before the timed one
 pair_gate_budget = 4_000_000  # optional: pairs = min(pairs, budget // gates), at least 2
 skip_after_timeouts = 2       # optional: after 2 timeouts at N gates, skip that series from N up
+memory_limit_gb = 11          # optional: cap each check's address space (also --memory-limit GB)
 
 [generator]
 qubits = [4, 8, 16]
@@ -97,8 +98,31 @@ memory at q qubits and N gates (the worker is killed with exit code -9, or repor
 allocation failure), every check at more than q qubits and N gates is recorded as
 `skipped`. The remaining pairs at q qubits still run. Set
 `skip_higher_qubits_on_oom = false` to disable it. Both rules are rebuilt from
-`results.jsonl` on `--resume`. Run under a memory cap (e.g. `docker run --memory 14g
---memory-swap 14g`) so only the worker is killed.
+`results.jsonl` on `--resume`. A check that ends with only a "probably" answer after
+using its whole timeout counts as a timeout for `skip_after_timeouts`.
+
+Run under a memory cap (e.g. `docker run --memory 14g --memory-swap 14g`), and set
+`memory_limit_gb` a few GB below it. The cap makes an exploding check fail on its own with
+`std::bad_alloc`, recorded as out of memory. Without it, the kernel may kill the whole
+container instead of just the worker. `--memory-limit GB` sets it on the command line and
+also applies to `--resume`.
+
+### Prebuilt datasets
+
+Instead of `[generator]`, a sweep can run prebuilt datasets in the same layout, such as the
+benchmark pairs from [`profiling/benchmarks`](../benchmarks/README.md):
+
+```toml
+[datasets]
+paths = ["generated/benchmarks/structured"]   # dataset dirs or globs, relative to the repo
+max_qubits = 8                                # optional filter
+# include = ["mqtbench_*"], exclude = ["*_mapped"]   # optional fnmatch on dataset names
+```
+
+The datasets are copied into the run directory and run smallest first. Both auto-skip rules
+then apply per series (suite × family × variant) in increasing qubit count.
+`bench_chart.py RUN_DIR --strategy NAME` charts such a run (one row per series) and prints
+each series' frontier, meaning the largest size whose equivalent pair was proven.
 
 Presets:
 
@@ -110,8 +134,10 @@ Presets:
 | `large_gates` | 1k to 100k base gates (half-decade steps) at 8, 16, and 32 qubits |
 | `gate_scaling` | Simulation checker only, 100 to 10k gates at 4–20 qubits, 60 s timeout |
 | `gate_scaling_nolimit` | The same up to 32 qubits with no timeout; checks run until done or out of memory |
+| `structured` | QCEC defaults and QCEC without ZX on the MQT Bench + Feynman benchmark pairs, 300 s timeout |
+| `structured_smoke` | The same on datasets with at most 8 qubits (a few minutes) |
 
-Results of the last two are in [`results/`](results/README.md).
+Results of `gate_scaling`, `gate_scaling_nolimit` and `structured` are in [`results/`](results/README.md).
 
 ## Large gate counts
 
@@ -155,7 +181,8 @@ Outcomes compare QCEC's verdict with the label the generator proves:
 | --- | --- |
 | `correct` | Decisive verdict that matches the label. `equivalent_up_to_global_phase` counts as equivalent, because labels allow one global phase |
 | `probable` | `probably_equivalent` / `probably_not_equivalent` that matches the label. Expected for simulation-only and ZX-only runs |
-| `incorrect` | The verdict contradicts the label. Investigate: this points to a checker bug or a QASM import problem |
+| `incorrect` | A decisive verdict that contradicts the label. Investigate: this points to a checker bug, a QASM import problem, or a wrong label |
+| `wrong_hint` | A `probably_*` answer that contradicts the label, e.g. ZX's `probably_not_equivalent` left over after the exact checkers timed out. Not a proof either way |
 | `inconclusive` | `no_information` before the timeout |
 | `timeout` | `no_information` at the cooperative timeout, or the worker was killed |
 | `error` | An exception or a worker crash; the message is in `error` |

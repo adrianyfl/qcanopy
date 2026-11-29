@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "sweep": {
+    "name": "structured",
+    "repeats": 1,
+    "timeout": 300.0,
+    "warmup": true,
+    "skip_after_timeouts": 2,
+    "memory_limit_gb": 11,
+    "datasets": {
+      "paths": [
+        "generated/benchmarks/structured"
+      ]
+    },
+    "strategies": {
+      "default": {},
+      "no_zx": {
+        "run_zx_checker": false
+      }
+    },
+    "hard_timeout": 460.0
+  },
+  "sweep_file": "profiling/qcec/sweeps/structured.toml",
+  "started": "2026-11-26T16:45:22",
+  "versions": {
+    "mqt.qcec": "3.12.0",
+    "mqt.core": "3.12.0"
+  },
+  "host": {
+    "hostname": "c3d58d50fb62",
+    "platform": "Linux-6.18.33.2-microsoft-standard-WSL2-x86_64-with-glibc2.41",
+    "cpu": "AMD Ryzen 7 9700X 8-Core Processor",
+    "logical_cpus": 16,
+    "memory_gb": 15.2,
+    "python": "3.12.16"
+  },
+  "git": {
+    "commit": "6a1da18a673fe03877600616713144858cc36ae8",
+    "branch": "profile/mqt-qcec",
+    "dirty": true
+  },
+  "jobs": 1,
+  "generator": "/work/build/src/generator/qcanopy_generate",
+  "datasets_from": [
+    "generated/benchmarks/structured"
+  ],
+  "finished": "2026-11-27T07:55:23"
+}

@@ -1,0 +1,16 @@
+# Quick check of the structured benchmark pairs: the same two strategies as structured.toml
+# on every dataset with at most 8 qubits (a few minutes). Build the pairs first; see
+# profiling/benchmarks/README.md.
+name = "structured-smoke"
+timeout = 30.0
+skip_after_timeouts = 2
+memory_limit_gb = 11
+
+[datasets]
+paths = ["generated/benchmarks/structured"]
+max_qubits = 8
+
+[strategies.default]
+
+[strategies.no_zx]
+run_zx_checker = false

@@ -51,7 +51,7 @@ select { font: inherit; color: var(--ink); background: var(--surface); border: 1
 .tile .note { color: var(--muted); font-size: 12px; margin-top: 2px; }
 .status { display: inline-flex; align-items: center; gap: 6px; }
 .status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--c, var(--muted)); flex: none; }
-.st-correct { --c: var(--good); } .st-probable { --c: var(--s1); } .st-incorrect { --c: var(--critical); }
+.st-correct { --c: var(--good); } .st-probable { --c: var(--s1); } .st-incorrect { --c: var(--critical); } .st-wrong_hint { --c: var(--serious); }
 .st-inconclusive { --c: var(--warning); } .st-timeout { --c: var(--serious); } .st-error { --c: var(--critical); }
 .st-skipped { --c: var(--axis); }
 .table-wrap { overflow-x: auto; margin-top: 10px; }
@@ -180,9 +180,9 @@ const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;
 const strategies = Object.keys(meta.sweep.strategies);
 const sColor = s => `var(--s${(strategies.indexOf(s) % 8) + 1})`;
 // Worst-of-repeats order; "skipped" is lowest so any real result wins.
-const SEVERITY = ["skipped", "correct", "probable", "inconclusive", "timeout", "incorrect", "error"];
-const COLUMNS = ["correct", "probable", "inconclusive", "timeout", "incorrect", "error", "skipped"];
-const OUTCOME_LABEL = {correct: "Correct", probable: "Probable", incorrect: "Wrong", inconclusive: "Inconclusive", timeout: "Timeout", error: "Error", skipped: "Skipped"};
+const SEVERITY = ["skipped", "correct", "probable", "inconclusive", "wrong_hint", "timeout", "incorrect", "error"];
+const COLUMNS = ["correct", "probable", "inconclusive", "wrong_hint", "timeout", "incorrect", "error", "skipped"];
+const OUTCOME_LABEL = {correct: "Correct", probable: "Probable", incorrect: "Wrong", wrong_hint: "Wrong hint", inconclusive: "Inconclusive", timeout: "Timeout", error: "Error", skipped: "Skipped"};
 const METRICS = {
   wall_s: {label: "Verify wall time", unit: "s", log: true},
   check_s: {label: "QCEC check time", unit: "s", log: true},
@@ -375,7 +375,7 @@ function renderTiles(cs, metric) {
     ["Checks run", ran.toLocaleString(), `${strategies.length} strategies · ${uniq(cs.map(c => c.dataset)).length} datasets` + (skipped ? ` · ${skipped} skipped` : "")],
     ["Correct (decisive)", ran ? (100 * decisive / ran).toFixed(1) + "%" : "–", `${decisive.toLocaleString()} checks`],
     ["Wrong or error", `<span class="status ${wrong ? "st-incorrect" : "st-correct"}">${wrong}</span>`, wrong ? "see Flagged checks" : "none"],
-    ["Timeout or inconclusive", (count("timeout") + count("inconclusive")).toLocaleString(), `${count("probable")} probable-only`],
+    ["Timeout, inconclusive or wrong hint", (count("timeout") + count("inconclusive") + count("wrong_hint")).toLocaleString(), `${count("probable")} probable-only`],
     ["Median " + METRICS[metric].label.toLowerCase(), fmt(median(valsOf(cs, metric))), "p90 " + fmt(quantile(valsOf(cs, metric), 0.9))],
     ["Total verify time", fmtTime(total), "sum of wall times, repeats collapsed"],
   ];
@@ -540,7 +540,7 @@ function fileLinks(c) { return c.files ? `<a href="${esc(c.files.a)}">A</a> · <
 
 function renderFlagged(cs, metric) {
   const fmt = fmtFor(metric);
-  const f = cs.filter(c => ["incorrect", "error", "timeout", "inconclusive"].includes(c.outcome))
+  const f = cs.filter(c => ["incorrect", "wrong_hint", "error", "timeout", "inconclusive"].includes(c.outcome))
     .sort((a, b) => SEVERITY.indexOf(b.outcome) - SEVERITY.indexOf(a.outcome));
   if (!f.length) { $("flagged-table").innerHTML = `<tr><td class="empty"><span class="status st-correct">No flagged checks. Every verdict was decisive and matched its label${cs.some(c => c.outcome === "probable") ? " (some simulation-only verdicts were probable rather than proven)" : ""}.</span></td></tr>`; return; }
   $("flagged-table").innerHTML = `<tr><th>Outcome</th><th>Strategy</th><th>Case</th><th class="num">Qubits</th><th class="num">Gates</th><th>Expected</th><th>QCEC result</th><th class="num">${esc(METRICS[metric].label)}</th><th>Detail</th><th>Files</th></tr>` +
