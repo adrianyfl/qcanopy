@@ -4,23 +4,34 @@
 //
 // 1. Both files are loaded (OpenQASM, or JSON IR if *.json; common.hpp) and must have the
 //    same qubit count.
-// 2. Unless --no-rewrite is given, the pair goes to the Python pair prover (rewriter.hpp),
-//    which removes common boundaries, gate/inverse pairs and library identities. If it proves
-//    the pair, no stimuli are simulated. If it is inconclusive, only the residual it leaves
-//    is simulated: A ~ B iff residual_A ~ residual_B. If it fails (no Python, prover error,
-//    a residual gate the IR cannot hold), a warning is printed and step 3 checks A and B.
-// 3. The (residual) circuits are compared by EquivalenceChecker (equiv.hpp) on the stimulus
-//    batch selected by --stimulus / --count / --seed, on the GPU if one is detected unless
-//    --device says otherwise.
-// 4. The prover does not track global phase. So whenever it was used and the verdict is
+// 2. A plan is made (plan_check): the Choi check or input states, CPU or GPU, and whether to
+//    run the rewriter, each chosen from the predicted cost (common.hpp, cost model) unless
+//    an option fixes it. The rules come from the equivalence testbench (profiling/equiv on
+//    branch profile/qcanopy):
+//      - Input states: 2 Haar-random states. On every hard non-equivalent case tested, they
+//        reach a miss chance below 1e-12; product and basis states added nothing.
+//      - Choi: used whenever it is cheap (kChoiFreeSeconds, or kChoiRatio times the states'
+//        cost). It is exact, but costs 4x per extra qubit, so in practice for small circuits.
+//      - Device: whichever is predicted faster; the GPU's fixed per-gate cost loses below
+//        about 13 qubits.
+//      - Rewriter: only when a proof would save at least kRewriterMinSavings, since it costs
+//        about 0.5 s to start and step 5 still simulates one state of the full circuits.
+// 3. If the plan says so, the pair goes to the Python pair prover (rewriter.hpp), which
+//    removes common boundaries, gate/inverse pairs and library identities. If it proves the
+//    pair, step 4 is skipped. If it is inconclusive, only the residual it leaves is checked:
+//    A ~ B iff residual_A ~ residual_B. If it fails (no Python, prover error, a residual gate
+//    the IR cannot hold), a warning is printed and step 4 checks A and B.
+// 4. The (residual) circuits are compared by EquivalenceChecker (equiv.hpp), with
+//    check_choi() or on the stimulus batch from --stimulus / --count / --seed.
+// 5. The prover does not track global phase. So whenever it was used and the verdict is
 //    equivalent, A and B themselves are simulated on one Haar-random state to measure the
 //    phase. That run also guards against a wrong proof: if it disagrees, the verdict is
 //    NOT equivalent and rewriter_contradicted is set.
 //
 // Exit status follows cmp(1): 0 equivalent, 1 not equivalent, 2 usage, parse or I/O error.
 //
-// The logic lives here rather than in main.cpp so tests can call parse_check_args() and
-// check_circuits() directly.
+// The logic lives here rather than in main.cpp so tests can call parse_check_args(),
+// plan_check() and check_circuits() directly.
 
 #pragma once
 
@@ -41,13 +52,43 @@ namespace qcanopy::cli {
     // all-basis needs 2^n states of 2^n amplitudes (n = 12 -> 256 MiB), so it is refused above this.
     inline constexpr int kMaxAllBasisQubits = 12;
 
+    // ---- Thresholds of the automatic plan (see the header comment) ----
+
+    // Auto uses the Choi check when its predicted cost is at most kChoiFreeSeconds, or at most
+    // kChoiRatio times that of the input states. Its 2n-qubit state needs 16 * 4^n bytes, so it
+    // is never chosen automatically above kAutoChoiMaxQubits (256 MiB).
+    inline constexpr double kChoiFreeSeconds = 0.05;
+    inline constexpr double kChoiRatio = 2.0;
+    inline constexpr int kAutoChoiMaxQubits = 12;
+
+    // Auto runs the rewriter when a proof would save at least this much simulation. The
+    // rewriter's own cost is 0.45-0.6 s whatever the size (Python start-up), and an
+    // inconclusive attempt saves nothing, hence about twice that.
+    inline constexpr double kRewriterMinSavings = 1.0;
+
+    enum class Method : uint8_t {
+        Auto,     // Choi when cheap (above), otherwise the input states
+        Choi,     // EquivalenceChecker::check_choi; needs 2n <= kMaxQubits
+        States,   // the stimulus batch from stimuli / count / seed
+    };
+
+    enum class RewriteMode : uint8_t {
+        Auto,     // when a proof would save at least kRewriterMinSavings
+        On,
+        Off,
+    };
+
     struct CheckOptions {
         std::string file_a, file_b;
-        std::vector<std::string> stimuli{"haar", "product"};  // haar | product | basis | all-basis
-        std::size_t count = 8;                                 // states per random kind
+        // Method::Auto picks between the Choi check and these states. parse_check_args() sets
+        // Method::States when --stimulus or --count is given; set it yourself when you set
+        // stimuli or count directly and want them used.
+        Method method = Method::Auto;
+        std::vector<std::string> stimuli{"haar"};              // haar | product | basis | all-basis
+        std::size_t count = 2;                                 // states per random kind
         uint64_t seed = 759;
         double tol = 1e-9;
-        bool rewrite = true;                                   // run the pair prover first
+        RewriteMode rewrite = RewriteMode::Auto;               // run the pair prover first?
         Device device = Device::Auto;                          // simulator backend (--device)
         RewriterConfig rewriter = default_rewriter_config();   // interpreter, run.py dir, --overlap
         bool json = false;
@@ -55,24 +96,33 @@ namespace qcanopy::cli {
         bool help = false;                                     // --help was given; nothing else is valid
     };
 
+    // What check_circuits() will do, decided from sizes and options before any work.
+    struct CheckPlan {
+        bool choi = false;         // Choi check instead of input states
+        bool gpu = false;          // simulate on the GPU
+        bool rewrite = false;      // run the pair prover first
+        double seconds = 0.0;      // predicted cost of step 4 on the full circuits (no rewriter)
+    };
+
     enum class RewriteStatus : uint8_t {
-        Skipped,        // --no-rewrite
+        Skipped,        // not planned (--rewrite off, or auto and not worth it)
         Proved,         // the prover removed everything
         Inconclusive,   // a residual was left and simulated
         Failed,         // the prover could not be used; A and B were simulated instead
     };
 
     struct CheckOutcome {
-        EquivResult equiv;                 // verdict (step 3, with the phase from step 4)
+        CheckPlan plan;                    // what was decided in step 2
+        EquivResult equiv;                 // verdict (step 4, with the phase from step 5)
         RewriteStatus rewrite = RewriteStatus::Skipped;
         std::string rewrite_error;         // why, if rewrite == Failed
         std::size_t proof_steps = 0;       // steps the prover recorded
-        bool phase_measured = false;       // step 4 ran
-        bool rewriter_contradicted = false;  // step 4 found the pair NOT equivalent after all
+        bool phase_measured = false;       // step 5 ran
+        bool rewriter_contradicted = false;  // step 5 found the pair NOT equivalent after all
         int qubits = 0;
         std::size_t gates_a = 0, gates_b = 0;          // as parsed
-        std::size_t residual_a = 0, residual_b = 0;    // simulated in step 3 (= gates_* unless rewritten)
-        std::size_t stimuli = 0;                       // batch size handed to the checker in step 3
+        std::size_t residual_a = 0, residual_b = 0;    // checked in step 4 (= gates_* unless rewritten)
+        std::size_t stimuli = 0;                       // states checked in step 4 (1 for Choi)
         bool used_gpu = false;                         // the simulator ran on the GPU
     };
 
@@ -85,7 +135,14 @@ namespace qcanopy::cli {
     // all-basis above kMaxAllBasisQubits.
     Stimulus build_stimulus(int n, const CheckOptions& opts);
 
-    // Runs steps 2 to 4 above. Throws std::invalid_argument if a.n != b.n.
+    // Step 2: the plan for checking a pair of n-qubit circuits with gates_a and gates_b gates.
+    // gpu_present says whether the GPU can be used (Simulator::gpu_available(), unless
+    // --device cpu). Throws UsageError if opts.method is Choi and 2n > kMaxQubits.
+    CheckPlan plan_check(int n, std::size_t gates_a, std::size_t gates_b, const CheckOptions& opts,
+                         bool gpu_present);
+
+    // Runs steps 2 to 5 above. Throws std::invalid_argument if a.n != b.n, UsageError for an
+    // impossible plan, and std::runtime_error for --device gpu without a GPU.
     CheckOutcome check_circuits(const Circuit& a, const Circuit& b, const CheckOptions& opts);
 
     // Loads opts.file_a / opts.file_b, checks them, and writes the report to `out`

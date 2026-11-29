@@ -27,7 +27,8 @@ namespace qcanopy::cli {
             "                   product:SEED   random product state\n"
             "  --top K        Show the K most likely basis states (default 16).\n"
             "  --all          Show every basis state with nonzero probability.\n"
-            "  --device DEV   auto (default; the GPU if one is detected), gpu (fail if none), or cpu.\n"
+            "  --device DEV   auto (default; the GPU if one is detected and the circuit is large\n"
+            "                 enough to gain from it), gpu (fail if none), or cpu.\n"
             "  --json         Print the shown amplitudes as one JSON object.\n"
             "  --help         Show this help.\n"
             "\n"
@@ -71,7 +72,8 @@ namespace qcanopy::cli {
 
             const std::string& file = args.positional()[0];
             const Circuit c = load_circuit(file);
-            const Simulator simulator(allow_gpu(device));
+            const bool gpu_present = allow_gpu(device) && Simulator::gpu_available();
+            const Simulator simulator(choose_gpu(device, gpu_present, c.n, c.size(), 1));
             const StateVector out = simulator.execute(c, input_state(c.n, spec));
             const char* const dev = device_name(simulator.uses_gpu());
 

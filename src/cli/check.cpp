@@ -4,6 +4,7 @@
 #include "qcanopy/parser.hpp"
 #include "qcanopy/stimulus.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <exception>
@@ -19,30 +20,40 @@ namespace qcanopy::cli {
         "or 2.0 files, or JSON IR files if their names end in .json. 'qcanopy A B' is short\n"
         "for this.\n"
         "\n"
-        "  --stimulus LIST   Comma-separated input states to simulate (default haar,product):\n"
+        "By default every choice below is made from the circuits' size: the Choi check when it\n"
+        "is cheap (small circuits; exact), otherwise 2 Haar-random states; the CPU or GPU,\n"
+        "whichever is predicted faster; and the rewriter only when a proof would save at least\n"
+        "a second of simulation.\n"
+        "\n"
+        "  --method M        auto (default), choi (exact; one run on 2n qubits, so n <= 16), or\n"
+        "                    states (the input states below).\n"
+        "  --stimulus LIST   Comma-separated input states (default haar); implies --method states:\n"
         "                      haar       Haar-random states (--count of them)\n"
         "                      product    random product states (--count of them)\n"
         "                      basis      random computational basis states (--count of them)\n"
         "                      all-basis  every basis state; passing them is a proof (at most 12 qubits)\n"
-        "  --count N         States per random kind (default 8).\n"
+        "  --count N         States per random kind (default 2); implies --method states.\n"
         "  --seed UINT64     Seed for the random kinds (default 759).\n"
         "  --tol X           Tolerance on the residual norm and phase (default 1e-9).\n"
-        "  --device DEV      Simulator backend: auto (default; the GPU if one is detected),\n"
-        "                    gpu (fail if none), or cpu.\n"
-        "  --no-rewrite      Skip the rewriter and simulate the full circuits.\n"
-        "  --overlap         Let the rewriter try overlapping rule substitutions (slower).\n"
+        "  --device DEV      Simulator backend: auto (default; the GPU if one is detected and it is\n"
+        "                    predicted faster), gpu (fail if none), or cpu.\n"
+        "  --rewrite MODE    Run the rewriter first: auto (default), on, or off.\n"
+        "  --no-rewrite      Same as --rewrite off.\n"
+        "  --overlap         Let the rewriter try overlapping rule substitutions (slower); implies\n"
+        "                    --rewrite on unless --rewrite is given.\n"
         "  --json            Print the result as one JSON object.\n"
         "  --quiet           Print nothing; report the verdict by exit status only.\n"
         "  --help            Show this help.\n"
         "\n"
-        "The rewriter (rewriting/run.py pair) first removes common boundaries, inverse pairs and\n"
-        "library identities; only what it leaves is simulated. If it cannot run, the full circuits\n"
-        "are simulated instead. Environment: QCANOPY_PYTHON (interpreter), QCANOPY_REWRITER\n"
-        "(directory holding run.py).\n"
+        "The rewriter (rewriting/run.py pair) removes common boundaries, inverse pairs and\n"
+        "library identities; only what it leaves is checked. It takes about 0.5 s to start. If it\n"
+        "cannot run, the full circuits are checked instead. Environment: QCANOPY_PYTHON\n"
+        "(interpreter), QCANOPY_REWRITER (directory holding run.py).\n"
         "\n"
         "Exit status: 0 equivalent, 1 not equivalent, 2 usage, parse or I/O error.\n"
-        "A non-equivalent verdict is definitive. An equivalent verdict from random stimuli means\n"
-        "no stimulus told the circuits apart; from all-basis or the rewriter it is a proof.\n";
+        "A non-equivalent verdict is definitive. An equivalent verdict from random states means\n"
+        "no state told the circuits apart; from the Choi check, all-basis or the rewriter it is\n"
+        "a proof.\n";
 
     namespace {
         const std::set<std::string> kStimulusKinds{"haar", "product", "basis", "all-basis"};
@@ -88,6 +99,29 @@ namespace qcanopy::cli {
             return false;
         }
 
+        Method parse_method(const std::string& s) {
+            if (s == "auto") return Method::Auto;
+            if (s == "choi") return Method::Choi;
+            if (s == "states") return Method::States;
+            throw UsageError("--method expects auto, choi or states, got '" + s + "'");
+        }
+
+        RewriteMode parse_rewrite(const std::string& s) {
+            if (s == "auto") return RewriteMode::Auto;
+            if (s == "on") return RewriteMode::On;
+            if (s == "off") return RewriteMode::Off;
+            throw UsageError("--rewrite expects auto, on or off, got '" + s + "'");
+        }
+
+        // Number of states build_stimulus() would return (all-basis capped, since it is refused
+        // above kMaxAllBasisQubits anyway).
+        std::size_t stimulus_size(int n, const CheckOptions& opts) {
+            std::size_t total = 0;
+            for (const auto& kind : opts.stimuli)
+                total += kind == "all-basis" ? (std::size_t{1} << std::min(n, kMaxAllBasisQubits)) : opts.count;
+            return total;
+        }
+
         const char* rewrite_name(RewriteStatus s) {
             switch (s) {
                 case RewriteStatus::Proved: return "proved";
@@ -108,6 +142,10 @@ namespace qcanopy::cli {
                 out << "equivalent up to global phase e^{i*" << phase << "}";
                 if (r.rewrite == RewriteStatus::Proved) {
                     out << " (proved by the rewriter in " << r.proof_steps << " steps)\n";
+                } else if (r.plan.choi) {
+                    out << " (Choi check" << (on_residual ? " on the rewriter's residual" : "") << " ["
+                        << device_name(r.used_gpu) << "], deviation " << std::setprecision(2) << e.deviation
+                        << "; proof)\n";
                 } else {
                     out << " (" << e.stimuli_checked << " stimuli" << (on_residual ? " on the rewriter's residual" : "")
                         << " [" << device_name(r.used_gpu) << "]"
@@ -118,6 +156,10 @@ namespace qcanopy::cli {
                 out << "NOT equivalent: simulating the full circuits disagrees with the rewriter "
                     << (r.rewrite == RewriteStatus::Proved ? "proof" : "residual check")
                     << " (deviation " << std::setprecision(2) << e.deviation << "); this is a rewriter bug\n";
+            } else if (r.plan.choi) {
+                out << "NOT equivalent: Choi check" << (on_residual ? " on the rewriter's residual" : "")
+                    << ": output is not a phase multiple of the input (deviation " << std::setprecision(2)
+                    << e.deviation << ")\n";
             } else {
                 out << "NOT equivalent: stimulus #" << e.failing_index << " (" << kind_name(e.failing_kind) << ")"
                     << (on_residual ? " on the rewriter's residual" : "") << ": "
@@ -135,6 +177,7 @@ namespace qcanopy::cli {
             out << std::setprecision(17);
             out << "{\"a\":" << json_string(opts.file_a) << ",\"b\":" << json_string(opts.file_b)
                 << ",\"qubits\":" << r.qubits << ",\"equivalent\":" << (e.equivalent ? "true" : "false")
+                << ",\"method\":\"" << (r.plan.choi ? "choi" : "states") << "\""
                 << ",\"rewriter\":\"" << rewrite_name(r.rewrite) << "\"";
             if (r.rewrite == RewriteStatus::Failed) out << ",\"rewriter_error\":" << json_string(r.rewrite_error);
             out << ",\"proof_steps\":" << r.proof_steps
@@ -155,24 +198,39 @@ namespace qcanopy::cli {
 
     CheckOptions parse_check_args(int argc, const char* const* argv) {
         const Args args(argc, argv, {"--no-rewrite", "--overlap", "--json", "--quiet"},
-                        {"--stimulus", "--count", "--seed", "--tol", "--device"});
+                        {"--method", "--stimulus", "--count", "--seed", "--tol", "--device", "--rewrite"});
         CheckOptions opts;
         if (args.help()) { opts.help = true; return opts; }
         args.expect_positional(2, 2, "two circuit files");
         opts.file_a = args.positional()[0];
         opts.file_b = args.positional()[1];
-        opts.rewrite = !args.has("--no-rewrite");
         opts.rewriter.overlap = args.has("--overlap");
         opts.json = args.has("--json");
         opts.quiet = args.has("--quiet");
+        if (auto v = args.get("--method")) opts.method = parse_method(*v);
         if (auto v = args.get("--device")) opts.device = parse_device("--device", *v);
         if (auto v = args.get("--stimulus")) opts.stimuli = parse_stimuli(*v);
         if (auto v = args.get("--count")) opts.count = static_cast<std::size_t>(parse_uint("--count", *v));
         if (auto v = args.get("--seed")) opts.seed = parse_uint("--seed", *v);
         if (auto v = args.get("--tol")) opts.tol = parse_real("--tol", *v);
 
+        const bool states_given = args.has("--stimulus") || args.has("--count");
+        if (states_given) {
+            if (opts.method == Method::Choi) throw UsageError("--stimulus and --count cannot be combined with --method choi");
+            opts.method = Method::States;
+        }
+        if (auto v = args.get("--rewrite")) {
+            if (args.has("--no-rewrite")) throw UsageError("--rewrite and --no-rewrite cannot be combined");
+            opts.rewrite = parse_rewrite(*v);
+        } else if (args.has("--no-rewrite")) {
+            opts.rewrite = RewriteMode::Off;
+        } else if (opts.rewriter.overlap) {
+            opts.rewrite = RewriteMode::On;
+        }
+
         if (opts.json && opts.quiet) throw UsageError("--json and --quiet cannot be combined");
-        if (opts.rewriter.overlap && !opts.rewrite) throw UsageError("--overlap needs the rewriter; drop --no-rewrite");
+        if (opts.rewriter.overlap && opts.rewrite == RewriteMode::Off)
+            throw UsageError("--overlap needs the rewriter; drop --no-rewrite / --rewrite off");
         if (opts.count == 0) throw UsageError("--count must be at least 1");
         if (!(opts.tol > 0.0)) throw UsageError("--tol must be positive");
         return opts;
@@ -196,6 +254,48 @@ namespace qcanopy::cli {
         return stim;
     }
 
+    CheckPlan plan_check(int n, std::size_t gates_a, std::size_t gates_b, const CheckOptions& opts,
+                         bool gpu_present) {
+        const std::size_t gates = gates_a + gates_b;   // one miter run applies both circuits
+        const bool choi_fits = 2 * n <= kMaxQubits;
+        if (opts.method == Method::Choi && !choi_fits)
+            throw UsageError("--method choi simulates 2n = " + std::to_string(2 * n) + " qubits; the limit is " +
+                             std::to_string(kMaxQubits));
+
+        // Predicted cost of `runs` runs on q qubits on the device that would be used for it.
+        auto best = [&](int q, std::size_t runs, bool& gpu) {
+            gpu = choose_gpu(opts.device, gpu_present, q, gates, runs);
+            return predict_seconds(q, gates, runs, gpu);
+        };
+
+        CheckPlan plan;
+        bool states_gpu = false, choi_gpu = false;
+        const double states = best(n, stimulus_size(n, opts), states_gpu);
+        const double choi = choi_fits ? best(2 * n, 1, choi_gpu) : 0.0;
+        switch (opts.method) {
+            case Method::Choi: plan.choi = true; break;
+            case Method::States: plan.choi = false; break;
+            case Method::Auto:
+                plan.choi = choi_fits && n <= kAutoChoiMaxQubits &&
+                            choi <= std::max(kChoiFreeSeconds, kChoiRatio * states);
+                break;
+        }
+        plan.gpu = plan.choi ? choi_gpu : states_gpu;
+        plan.seconds = plan.choi ? choi : states;
+
+        switch (opts.rewrite) {
+            case RewriteMode::On: plan.rewrite = true; break;
+            case RewriteMode::Off: plan.rewrite = false; break;
+            case RewriteMode::Auto: {
+                // A proof replaces step 4 with step 5's single state on the full circuits.
+                const double phase_run = predict_seconds(n, gates, 1, plan.gpu);
+                plan.rewrite = plan.seconds - phase_run >= kRewriterMinSavings;
+                break;
+            }
+        }
+        return plan;
+    }
+
     CheckOutcome check_circuits(const Circuit& a, const Circuit& b, const CheckOptions& opts) {
         if (a.n != b.n) throw std::invalid_argument("circuits have different qubit counts");
 
@@ -204,12 +304,15 @@ namespace qcanopy::cli {
         r.gates_a = a.size();
         r.gates_b = b.size();
 
-        const EquivalenceChecker checker(opts.tol, allow_gpu(opts.device));
+        // Step 2 (allow_gpu throws for --device gpu without a GPU).
+        const bool gpu_present = allow_gpu(opts.device) && Simulator::gpu_available();
+        r.plan = plan_check(a.n, r.gates_a, r.gates_b, opts, gpu_present);
+        const EquivalenceChecker checker(opts.tol, r.plan.gpu);
         r.used_gpu = checker.simulator().uses_gpu();
 
-        // Step 2: let the prover shrink the pair to residuals with A ~ B iff res_A ~ res_B.
+        // Step 3: let the prover shrink the pair to residuals with A ~ B iff res_A ~ res_B.
         Circuit a_mid = a, b_mid = b;
-        if (opts.rewrite) {
+        if (r.plan.rewrite) {
             try {
                 PairProof proof = prove_pair(a, b, opts.rewriter);
                 r.rewrite = proof.proved ? RewriteStatus::Proved : RewriteStatus::Inconclusive;
@@ -224,16 +327,19 @@ namespace qcanopy::cli {
         r.residual_a = a_mid.size();
         r.residual_b = b_mid.size();
 
-        // Step 3: simulate whatever is left.
+        // Step 4: check whatever is left.
         if (r.rewrite == RewriteStatus::Proved) {
             r.equiv.equivalent = true;
+        } else if (r.plan.choi) {
+            r.stimuli = 1;
+            r.equiv = checker.check_choi(a_mid, b_mid);
         } else {
             const Stimulus stim = build_stimulus(a.n, opts);
             r.stimuli = stim.size();
             r.equiv = checker.check(a_mid, b_mid, stim);
         }
 
-        // Step 4: residual phases are meaningless, so measure the A-B phase on one state of
+        // Step 5: residual phases are meaningless, so measure the A-B phase on one state of
         // the full pair. This also catches a wrong proof (a non-equivalent pair fails a
         // Haar-random state with probability 1).
         const bool rewritten = r.rewrite == RewriteStatus::Proved || r.rewrite == RewriteStatus::Inconclusive;
