@@ -3,20 +3,26 @@
 # write results.csv and summary.md. Submit from the repository root after a Release build:
 #
 #   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
-#   sbatch profiling/compare/run_compare.sh
+#   sbatch profiling/compare/run_compare.sh                    # RTX 4000 Ada, 4-30 qubits, ~2 h
 #
-# Settings can be overridden with environment variables, e.g.
-#   QUBITS="4 8 12" GATES=100 sbatch profiling/compare/run_compare.sh
-#   sbatch -p research --gres=gpu:h100:1 profiling/compare/run_compare.sh      # on an H100
+# Settings can be overridden with environment variables, and Slurm options on the
+# command line (they win over the #SBATCH lines below), e.g.
+#   QUBITS="4 8 12" PAIRS=1 sbatch -t 0-00:30:00 profiling/compare/run_compare.sh
+#   GATE_SET=clifford-t sbatch profiling/compare/run_compare.sh
+#   QUBITS="4 6 8 10 12 14 16 18 20 22 24 26 28 30 32" CPU_MAX=26 \
+#     sbatch --gres=gpu:h100:1 --mem=160G profiling/compare/run_compare.sh     # H100, up to 32
 #
-#SBATCH -p instruction
+# The instruction partition has a 45-minute limit, too short for PAIRS=3 with the CPU
+# up to 30 qubits, hence research with an explicit GPU model below.
+#
+#SBATCH -p research
 #SBATCH -J qcanopy-compare
 #SBATCH -o compare-%j.out
 #SBATCH -e compare-%j.err
 #SBATCH -c 1
 #SBATCH --mem=40G
-#SBATCH --gres=gpu:1
-#SBATCH -t 0-01:00:00
+#SBATCH --gres=gpu:rtx4000ada:1
+#SBATCH -t 0-03:00:00
 
 set -uo pipefail
 
@@ -24,8 +30,9 @@ set -uo pipefail
 
 QUBITS=${QUBITS:-"4 6 8 10 12 14 16 18 20 22 24 26 28 30"}
 GATES=${GATES:-200}            # base gates per circuit (generator --gates)
+PAIRS=${PAIRS:-3}              # generator pairs per size; each pair is 2 circuits (A and B)
 GATE_SET=${GATE_SET:-mixed}    # clifford, clifford-t, parameterized or mixed
-CPU_MAX=${CPU_MAX:-28}         # the single-core CPU takes minutes per circuit above this
+CPU_MAX=${CPU_MAX:-30}         # CPU variants are skipped above this (~12 min per circuit at 30)
 BUILD=${BUILD:-build}
 SEED=${SEED:-759}
 
@@ -41,21 +48,22 @@ echo "Results: $OUT"
 hostname | tee "$OUT/host.txt"
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv | tee "$OUT/gpu.txt" || true
 git rev-parse HEAD > "$OUT/commit.txt" 2>/dev/null || true
-echo "QUBITS=$QUBITS GATES=$GATES GATE_SET=$GATE_SET CPU_MAX=$CPU_MAX SEED=$SEED" | tee "$OUT/settings.txt"
+echo "QUBITS=$QUBITS GATES=$GATES PAIRS=$PAIRS GATE_SET=$GATE_SET CPU_MAX=$CPU_MAX SEED=$SEED" | tee "$OUT/settings.txt"
 
 for n in $QUBITS; do
     repeats=3
     (( n > 20 )) && repeats=1    # big sizes take seconds to minutes per run
     ds="$OUT/datasets/q$n"
     echo "=== n=$n (repeats=$repeats) ==="
-    if ! "$GEN" --format ir --output "$ds" --qubits "$n" --gates "$GATES" --pairs 1 \
+    if ! "$GEN" --format ir --output "$ds" --qubits "$n" --gates "$GATES" --pairs "$PAIRS" \
                 --gate-set "$GATE_SET" --verify none --seed "$SEED" > /dev/null; then
         echo "generator failed at n=$n" >&2
         continue
     fi
-    "$BENCH" --dataset "$ds" --csv "$OUT/results.csv" --repeats "$repeats" --max-circuits 2 \
+    "$BENCH" --dataset "$ds" --csv "$OUT/results.csv" --repeats "$repeats" --max-circuits $((2 * PAIRS)) \
              --cpu-max-qubits "$CPU_MAX" --label "$GATE_SET" \
         || echo "bench reported a problem at n=$n (see above)" >&2
 done
 
 python3 profiling/compare/summarize.py "$OUT/results.csv" | tee "$OUT/summary.md"
+python3 profiling/compare/plot.py "$OUT" || echo "charts skipped (plot.py needs matplotlib)" >&2

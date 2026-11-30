@@ -3,7 +3,9 @@
 
 usage: python3 profiling/compare/summarize.py RESULTS.csv [RESULTS2.csv ...]
 
-Times are the median over a dataset's circuits of each circuit's median time.
+Times are the median over a dataset's circuits of each circuit's median time. Speedups
+are computed per circuit (same circuit, two variants) and reported as median (min-max)
+over the circuits, so the range shows how much they vary between circuits.
 Writes summary_times.csv, summary_merging.csv and summary_gpu_breakdown.csv next to
 the first input file. Standard library only.
 """
@@ -31,8 +33,26 @@ def fmt_ms(x):
     return f"{x * 1000:.0f} µs"
 
 
+def xnum(x):
+    return f"{x:.2g}" if x < 0.95 else f"{x:.1f}"
+
+
 def fmt_x(x):
-    return "-" if x is None else f"{x:.1f}×"
+    return "-" if x is None else f"{xnum(x)}×"
+
+
+def fmt_xr(stats):
+    """'43.3× (41.0–45.1)' from (median, min, max); no range when all circuits agree to 0.05."""
+    med, lo, hi = stats
+    if med is None:
+        return "-"
+    if hi - lo < 0.05 * med:
+        return fmt_x(med)
+    return f"{xnum(med)}× ({xnum(lo)}–{xnum(hi)})"
+
+
+def spread(xs):
+    return (statistics.median(xs), min(xs), max(xs)) if xs else (None, None, None)
 
 
 def ratio(a, b):
@@ -59,6 +79,7 @@ def main(paths):
 
     # (gpu, label, n) -> variant -> list of per-circuit medians, plus gate counts and GPU phases
     t = defaultdict(lambda: defaultdict(list))
+    per_circuit = defaultdict(lambda: defaultdict(dict))   # key -> variant -> circuit -> ms
     gates = defaultdict(lambda: ([], []))
     phases = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
     for r in rows:
@@ -68,6 +89,7 @@ def main(paths):
         if r["status"] != "ok":
             continue
         t[key][r["variant"]].append(float(r["median_ms"]))
+        per_circuit[key][r["variant"]][r["circuit"]] = float(r["median_ms"])
         if r["kernels_ms"]:
             for ph in ("alloc_ms", "h2d_ms", "kernels_ms", "d2h_ms"):
                 phases[key][r["variant"]][ph].append(float(r[ph]))
@@ -76,6 +98,11 @@ def main(paths):
     def med(key, v):
         xs = t[key].get(v)
         return statistics.median(xs) if xs else None
+
+    def speedup(key, slow, fast):
+        """(median, min, max) over circuits of time(slow) / time(fast) for the same circuit."""
+        a, b = per_circuit[key].get(slow, {}), per_circuit[key].get(fast, {})
+        return spread([a[c] / b[c] for c in a if c in b and b[c] > 0])
 
     out_dir = Path(paths[0]).parent
     times_csv, merge_csv, brk_csv = [], [], []
@@ -95,17 +122,22 @@ def main(paths):
             body = []
             for k in keys:
                 m = {v: med(k, v) for v in present}
-                s_gpu = ratio(m.get("cpu"), m.get("gpu"))
-                s_mc = ratio(m.get("cpu"), m.get("cpu_fuse"))
-                s_mg = ratio(m.get("gpu"), m.get("gpu_fuse"))
-                s_all = ratio(m.get("cpu"), m.get("gpu_fuse"))
-                body.append([k[2]] + [fmt_ms(m[v]) for v in present] +
-                            [fmt_x(s_gpu), fmt_x(s_mc), fmt_x(s_mg), fmt_x(s_all)])
-                times_csv.append({"gpu": gpu, "gate_set": label, "n": k[2],
-                                  **{f"{v}_ms": m[v] for v in present},
-                                  "speedup_gpu_vs_cpu": s_gpu, "speedup_merge_cpu": s_mc,
-                                  "speedup_merge_gpu": s_mg, "speedup_gpu_merge_vs_cpu": s_all})
-            print(table(hdr, body) + "\n")
+                sp = {"speedup_gpu_vs_cpu": speedup(k, "cpu", "gpu"),
+                      "speedup_merge_cpu": speedup(k, "cpu", "cpu_fuse"),
+                      "speedup_merge_gpu": speedup(k, "gpu", "gpu_fuse"),
+                      "speedup_gpu_merge_vs_cpu": speedup(k, "cpu", "gpu_fuse")}
+                body.append([k[2]] + [fmt_ms(m[v]) for v in present] + [fmt_xr(x) for x in sp.values()])
+                row = {"gpu": gpu, "gate_set": label, "n": k[2], "circuits": len(t[k].get("cpu") or t[k].get("gpu") or [])}
+                for v in present:
+                    xs = t[k].get(v) or []
+                    row[f"{v}_ms"] = m[v]
+                    row[f"{v}_min_ms"] = min(xs) if xs else None
+                    row[f"{v}_max_ms"] = max(xs) if xs else None
+                for name, (md, lo, hi) in sp.items():
+                    row[name], row[name + "_min"], row[name + "_max"] = md, lo, hi
+                times_csv.append(row)
+            print(table(hdr, body))
+            print("\nTimes: median over the circuits. Speedups: median (min–max) over the circuits.\n")
 
             # 2. What merging does
             print(f"## Gate merging ({label})\n")
