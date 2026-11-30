@@ -114,7 +114,8 @@ namespace qcanopy {
         return *this;
     }
 
-    Simulator::Simulator(bool allow_gpu, int gpu_qbits_threshold): gpu_qbits_threshold_(gpu_qbits_threshold) {
+    Simulator::Simulator(bool allow_gpu, int gpu_qbits_threshold, bool fuse)
+        : gpu_qbits_threshold_(gpu_qbits_threshold), fuse_(fuse) {
 #ifdef QCANOPY_HAS_CUDA
         use_gpu_ = allow_gpu && cuda::device_available();
 #else
@@ -135,7 +136,8 @@ namespace qcanopy {
             state.amplitudes.size() != (std::size_t{1} << circuit.n)) {
             throw std::invalid_argument("Simulator::execute: initial state size does not match circuit");
         }
-        evolve(fuse_1q_gates(circuit), state);   // no cancellation: always completes
+        if (fuse_) evolve(fuse_1q_gates(circuit), state);   // no cancellation: always completes
+        else       evolve(circuit, state);
         return state;
     }
 
@@ -174,7 +176,7 @@ namespace qcanopy {
         if (stimulus.num_qbits != circuit.n) {
             throw std::invalid_argument("Simulator::execute_each: stimulus qubit count does not match circuit");
         }
-        const Circuit fused = fuse_1q_gates(circuit);   // once for the whole batch
+        const Circuit fused = fuse_ ? fuse_1q_gates(circuit) : circuit;   // once for the whole batch
         // Lowest index whose callback returned Stop; states with a higher index are cancelled.
         std::atomic<std::size_t> stop_at{SIZE_MAX};
 
@@ -199,7 +201,7 @@ namespace qcanopy {
         if (stimulus.num_qbits != circuit.n) {
             throw std::invalid_argument("Simulator::execute: stimulus qubit count does not match circuit");
         }
-        const Circuit fused = fuse_1q_gates(circuit);   // once for the whole batch
+        const Circuit fused = fuse_ ? fuse_1q_gates(circuit) : circuit;   // once for the whole batch
         // Copy the inputs, then evolve each slot in place. Iterations are fully independent
         // (each reads and writes only outputs[i]), so this loop is the place to parallelize
         // later (e.g. OpenMP or std::execution::par) without changing the interface.
@@ -296,4 +298,20 @@ namespace qcanopy {
             state.amplitudes[idx11] = m[12]*a00 + m[13]*a01 + m[14]*a10 + m[15]*a11;
         }
     }
+    GpuTimings last_gpu_timings() {
+#ifdef QCANOPY_HAS_CUDA
+        return cuda::last_timings();
+#else
+        return {};
+#endif
+    }
+
+    std::string gpu_name() {
+#ifdef QCANOPY_HAS_CUDA
+        return cuda::device_available() ? cuda::device_name() : std::string();
+#else
+        return {};
+#endif
+    }
+
 } // namespace qcanopy

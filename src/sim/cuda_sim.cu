@@ -1,6 +1,7 @@
 #include "cuda_sim.hpp"
 #include <cuda_runtime.h>
-#include <algorithm>  
+#include <algorithm>
+#include <chrono>  
 #include <stdexcept>   
 #include <string>      
 
@@ -84,6 +85,23 @@ namespace qcanopy::cuda {
         }
 
         double2 to_double2(const cplx& c) { return make_double2(c.real(), c.imag()); }
+        // RAII wrapper for a CUDA event (used to time phases on the GPU's own clock).
+        struct Event {
+            cudaEvent_t e{};
+            Event() { check(cudaEventCreate(&e), "cudaEventCreate"); }
+            ~Event() { cudaEventDestroy(e); }
+            Event(const Event&) = delete;
+            Event& operator=(const Event&) = delete;
+            void record() { check(cudaEventRecord(e), "cudaEventRecord"); }
+        };
+
+        float elapsed_ms(const Event& a, const Event& b) {
+            float ms = 0;
+            check(cudaEventElapsedTime(&ms, a.e, b.e), "cudaEventElapsedTime");
+            return ms;
+        }
+
+        thread_local GpuTimings g_last_timings;
     }
     void evolve(const Circuit& circuit, StateVector& state){
         // std::complex<double> and double2 are both {real, imag} as two doubles,
@@ -101,9 +119,16 @@ namespace qcanopy::cuda {
                                         " MiB but only " + std::to_string(free_b >> 20) + " MiB is free on the GPU");
         }
 
-        // 2. Allocate and copy the state to the GPU.
+        // 2. Allocate and copy the state to the GPU. Each phase is timed for last_timings().
+        GpuTimings t;
+        const auto alloc_start = std::chrono::steady_clock::now();
         DeviceBuffer d_amp(dim);
+        t.alloc_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - alloc_start).count();
+
+        Event e_start, e_copied_in, e_gates_done, e_copied_out;
+        e_start.record();
         check(cudaMemcpy(d_amp.ptr, state.amplitudes.data(), bytes, cudaMemcpyHostToDevice), "copy to device");
+        e_copied_in.record();
 
         // 3. One kernel launch per gate. Launches are queued and run in order on the
         //    default stream, so each gate sees the previous gate's result.
@@ -128,15 +153,32 @@ namespace qcanopy::cuda {
             }
         }
 
+        e_gates_done.record();   // queued after the last kernel, so it marks when they finish
+
         // 4. Launches don't report errors themselves; this catches bad launch configurations.
         check(cudaGetLastError(), "kernel launch");
 
         // 5. Copy back. Plain cudaMemcpy waits for all queued kernels to finish first,
         //    and also reports any error that happened while they ran.
         check(cudaMemcpy(state.amplitudes.data(), d_amp.ptr, bytes, cudaMemcpyDeviceToHost), "copy to host");
+        e_copied_out.record();
+        check(cudaEventSynchronize(e_copied_out.e), "cudaEventSynchronize");
+        t.h2d_ms     = elapsed_ms(e_start, e_copied_in);
+        t.kernels_ms = elapsed_ms(e_copied_in, e_gates_done);
+        t.d2h_ms     = elapsed_ms(e_gates_done, e_copied_out);
+        g_last_timings = t;
 
         // 6. Global phase on the CPU, exactly like the CPU path, so results match bit-for-bit here.
         state.apply_global_phase(circuit.global_phase);
+    }
+
+
+    GpuTimings last_timings() { return g_last_timings; }
+
+    std::string device_name() {
+        cudaDeviceProp prop{};
+        check(cudaGetDeviceProperties(&prop, 0), "cudaGetDeviceProperties");
+        return prop.name;
     }
 
 }

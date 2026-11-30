@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cstddef>
 #include <functional>
+#include <string>
 #include <vector>
 #include <complex>
 #include <cstdint>
@@ -60,6 +61,19 @@ namespace qcanopy {
     // Merges each run of 1-qubit gates on the same qubit into a single U1Q gate.
     Circuit fuse_1q_gates(const Circuit& circuit);
 
+    // Time spent in each phase of the most recent GPU run on the calling thread, for
+    // profiling. All zero if this thread hasn't run a circuit on the GPU (or no CUDA build).
+    struct GpuTimings {
+        double alloc_ms   = 0;   // cudaMalloc of the device state
+        double h2d_ms     = 0;   // copy of the state to the GPU
+        double kernels_ms = 0;   // all gate kernels
+        double d2h_ms     = 0;   // copy of the result back to the host
+    };
+    GpuTimings last_gpu_timings();
+
+    // Name of the GPU the simulator would use; empty in a CPU-only build or without a GPU.
+    std::string gpu_name();
+
     // Returned by an execute_each() callback: keep going, or cancel the remaining states.
     enum class Control : uint8_t { Continue, Stop };
 
@@ -69,8 +83,12 @@ namespace qcanopy {
     // Core simulator engine.
     class Simulator {
     public:
-        explicit Simulator(bool allow_gpu = true, int gpu_qbits_threshold = 14);
-	bool uses_gpu() const { return use_gpu_; }
+        // allow_gpu:           use the CUDA path when this build has it and a GPU is present.
+        // gpu_qbits_threshold: circuits with fewer qubits run on the CPU even then.
+        // fuse:                merge runs of 1-qubit gates before simulating (fuse_1q_gates).
+        explicit Simulator(bool allow_gpu = true, int gpu_qbits_threshold = 14, bool fuse = true);
+        bool uses_gpu() const { return use_gpu_; }
+        bool fuses() const { return fuse_; }
         // Executes a flattened circuit and returns the final state.
         StateVector execute(const Circuit& circuit) const;
 
@@ -100,6 +118,7 @@ namespace qcanopy {
     private:
         bool use_gpu_ = false;
         int gpu_qbits_threshold_ = 14;
+        bool fuse_ = true;
         // Gates applied between cancellation checks inside a single run.
         static constexpr std::size_t kCancelCheckInterval = 64;
 

@@ -110,9 +110,21 @@ namespace {
         // Empty circuit stays empty.
         CHECK(fuse_1q_gates(Circuit(3)).size() == 0);
     }
+
+    // fuse = false must run the gates exactly as given (bit-identical to gate by gate).
+    void test_fuse_off() {
+        const Simulator merged(false), plain(false, 14, /*fuse=*/false);
+        CHECK(merged.fuses() && !plain.fuses());
+        for (uint64_t seed = 1; seed <= 5; ++seed) {
+            const Circuit c = random_circuit(6, 200, seed);
+            CHECK(max_diff(gate_by_gate(plain, c), plain.execute(c)) == 0.0);
+            CHECK(max_diff(plain.execute(c), merged.execute(c)) < 1e-10);
+        }
+    }
 } // namespace
 
 int main() {
+    test_fuse_off();
     test_same_result();
     test_counts();
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
