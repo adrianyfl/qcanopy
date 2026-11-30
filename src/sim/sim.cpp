@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <stdexcept>
 #include <utility>
+#include <array>
+#include <vector>
 
 namespace qcanopy {
 
