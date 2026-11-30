@@ -37,6 +37,60 @@ namespace qcanopy {
             amp *= phase_factor;
         }
     }
+    // Merges runs of 1-qubit gates on the same qubit.
+    Circuit fuse_1q_gates(const Circuit& in) {
+        Circuit out(in.n);
+        out.global_phase = in.global_phase;
+        out.gates.reserve(in.gates.size());
+
+        // For each qubit: the product of its 1-qubit gates since its last 2-qubit gate,
+        // and the original gate when the run has only one gate (so it keeps its name).
+        std::vector<std::array<cplx, 4>> pending(in.n);
+        std::vector<int> run_length(in.n, 0);
+        std::vector<Gate> first(in.n);
+
+        // Emits qubit q's pending run (if any) as one gate, then clears it.
+        auto flush = [&](int q) {
+            if (run_length[q] == 1) {
+                out.add(first[q]);
+            } else if (run_length[q] > 1) {
+                Gate g;
+                g.kind = GateKind::U1Q;
+                g.nq = 1;
+                g.q = {static_cast<uint8_t>(q), 0};
+                g.m = {};
+                for (int k = 0; k < 4; ++k) g.m[k] = pending[q][k];
+                out.add(g);
+            }
+            run_length[q] = 0;
+        };
+
+        for (const Gate& g : in.gates) {
+            if (g.nq == 1) {
+                const int q = g.q[0];
+                const auto& G = g.m;          // new gate (row-major 2x2 in m[0..3])
+                auto& P = pending[q];         // what has been applied so far on q
+                if (run_length[q] == 0) {
+                    P = {G[0], G[1], G[2], G[3]};
+                    first[q] = g;
+                } else {
+                    // G acts after P, so the combined gate is G * P.
+                    const std::array<cplx, 4> C = {
+                        G[0] * P[0] + G[1] * P[2],  G[0] * P[1] + G[1] * P[3],
+                        G[2] * P[0] + G[3] * P[2],  G[2] * P[1] + G[3] * P[3],
+                    };
+                    P = C;
+                }
+                ++run_length[q];
+            } else {
+                // A multi-qubit gate ends the runs on the qubits it touches.
+                for (int k = 0; k < g.nq && k < 2; ++k) flush(g.q[k]);
+                out.add(g);
+            }
+        }
+        for (int q = 0; q < in.n; ++q) flush(q);
+        return out;
+    }
 
     // Appends one stimulus state, enforcing a uniform qubit count.
     Stimulus& Stimulus::add(StateVector s, StimulusKind kind){
@@ -79,7 +133,7 @@ namespace qcanopy {
             state.amplitudes.size() != (std::size_t{1} << circuit.n)) {
             throw std::invalid_argument("Simulator::execute: initial state size does not match circuit");
         }
-        evolve(circuit, state);   // no cancellation: always completes
+        evolve(fuse_1q_gates(circuit), state);   // no cancellation: always completes
         return state;
     }
 
@@ -118,7 +172,7 @@ namespace qcanopy {
         if (stimulus.num_qbits != circuit.n) {
             throw std::invalid_argument("Simulator::execute_each: stimulus qubit count does not match circuit");
         }
-
+        const Circuit fused = fuse_1q_gates(circuit);   // once for the whole batch
         // Lowest index whose callback returned Stop; states with a higher index are cancelled.
         std::atomic<std::size_t> stop_at{SIZE_MAX};
 
@@ -128,7 +182,7 @@ namespace qcanopy {
             if (i > stop_at.load(std::memory_order_relaxed)) continue;   // cancelled before start
 
             StateVector state = stimulus.states[i];
-            if (!evolve(circuit, state, &stop_at, i)) continue;          // cancelled mid-run
+            if (!evolve(fused, state, &stop_at, i)) continue;          // cancelled mid-run
 
             if (on_output(i, state) == Control::Stop) {
                 // Atomic min: concurrent stops keep the lowest index.
@@ -143,13 +197,13 @@ namespace qcanopy {
         if (stimulus.num_qbits != circuit.n) {
             throw std::invalid_argument("Simulator::execute: stimulus qubit count does not match circuit");
         }
-
+        const Circuit fused = fuse_1q_gates(circuit);   // once for the whole batch
         // Copy the inputs, then evolve each slot in place. Iterations are fully independent
         // (each reads and writes only outputs[i]), so this loop is the place to parallelize
         // later (e.g. OpenMP or std::execution::par) without changing the interface.
         std::vector<StateVector> outputs = stimulus.states;
         for (std::size_t i = 0; i < outputs.size(); ++i) {
-            evolve(circuit, outputs[i]);
+            evolve(fused, outputs[i]);
         }
         return outputs;
     }

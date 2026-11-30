@@ -55,6 +55,9 @@ namespace qcanopy {
         std::size_t size() const { return states.size(); }
         bool empty() const { return states.empty(); }
     };
+    
+    // Merges each run of 1-qubit gates on the same qubit into a single U1Q gate.
+    Circuit fuse_1q_gates(const Circuit& circuit);
 
     // Returned by an execute_each() callback: keep going, or cancel the remaining states.
     enum class Control : uint8_t { Continue, Stop };
