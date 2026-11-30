@@ -56,6 +56,9 @@ namespace qcanopy {
         std::size_t size() const { return states.size(); }
         bool empty() const { return states.empty(); }
     };
+    
+    // Merges each run of 1-qubit gates on the same qubit into a single U1Q gate.
+    Circuit fuse_1q_gates(const Circuit& circuit);
 
     // Returned by an execute_each() callback: keep going, or cancel the remaining states.
     enum class Control : uint8_t { Continue, Stop };
@@ -66,7 +69,7 @@ namespace qcanopy {
     // Core simulator engine.
     class Simulator {
     public:
-        explicit Simulator(bool allow_gpu = true);
+        explicit Simulator(bool allow_gpu = true, int gpu_qbits_threshold = 14);
 	bool uses_gpu() const { return use_gpu_; }
         // Executes a flattened circuit and returns the final state.
         StateVector execute(const Circuit& circuit) const;
@@ -96,6 +99,7 @@ namespace qcanopy {
 
     private:
         bool use_gpu_ = false;
+        int gpu_qbits_threshold_ = 14;
         // Gates applied between cancellation checks inside a single run.
         static constexpr std::size_t kCancelCheckInterval = 64;
 
