@@ -330,7 +330,9 @@ namespace qcanopy {
     bool Simulator::evolve(const Circuit& circuit, StateVector& state,
                            const std::atomic<std::size_t>* stop_at, std::size_t index) const{
 #ifdef QCANOPY_HAS_CUDA
-        if (use_gpu_ && circuit.n >= gpu_qbits_threshold_) {
+        // Which circuits run on the GPU is the caller's choice (check and sim use the cost model,
+        // which keeps small circuits on the CPU), so uses_gpu() always tells the truth.
+        if (use_gpu_) {
             cuda::evolve(circuit, state);
             return true;
         }
@@ -397,7 +399,7 @@ namespace qcanopy {
             if (i > stop_at.load(std::memory_order_relaxed)) return;   // cancelled before start
 
             StateVector state = stimulus.states[i];
-            if (!evolve(circuit, state, &stop_at, i)) return;          // cancelled mid-run
+            if (!evolve(fused, state, &stop_at, i)) return;            // cancelled mid-run
 
             if (on_output(i, state) == Control::Stop) {
                 // Atomic min: concurrent stops keep the lowest index.
@@ -405,7 +407,7 @@ namespace qcanopy {
                 while (i < cur && !stop_at.compare_exchange_weak(cur, i, std::memory_order_relaxed)) {}
             }
         };
-        if (per_state(circuit.n, circuit.size(), stimulus.size())) {
+        if (per_state(circuit.n, fused.size(), stimulus.size())) {
             for_each_parallel(stimulus.size(), threads_, run);
         } else {
             for (std::size_t i = 0; i < stimulus.size(); ++i) run(i);
@@ -421,8 +423,8 @@ namespace qcanopy {
         // Copy the inputs, then evolve each slot in place. Iterations are fully independent
         // (each reads and writes only outputs[i]).
         std::vector<StateVector> outputs = stimulus.states;
-        auto run = [&](std::size_t i) { evolve(circuit, outputs[i]); };
-        if (per_state(circuit.n, circuit.size(), outputs.size())) {
+        auto run = [&](std::size_t i) { evolve(fused, outputs[i]); };
+        if (per_state(circuit.n, fused.size(), outputs.size())) {
             for_each_parallel(outputs.size(), threads_, run);
         } else {
             for (std::size_t i = 0; i < outputs.size(); ++i) run(i);
