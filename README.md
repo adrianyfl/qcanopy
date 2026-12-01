@@ -111,16 +111,19 @@ qcanopy check A B [options]
 
 <a id="how-check-chooses"></a>**How `check` chooses.** The defaults come from the
 equivalence testbench (`profiling/equiv` on branch `profile/qcanopy`; run
-`Adrian-20261129-025433`, Ryzen 7 9700X and RTX 4070). A cost model fitted to its
-timings (`cost::` in [`src/cli/common.hpp`](src/cli/common.hpp)) predicts each option's
-time from the qubit and gate counts:
+`Adrian-20261129-025433`, Ryzen 7 9700X and RTX 4070) and a run on 1,134 benchmark pairs
+(`profiling/check`, same branch). A cost model fitted to their timings (`cost::` in
+[`src/cli/common.hpp`](src/cli/common.hpp), rewriter constants in
+[`src/cli/check.hpp`](src/cli/check.hpp)) predicts each option's time from the qubit and
+gate counts:
 
 | Choice | Rule | Why |
 |---|---|---|
 | Input states | 2 Haar-random states | On every hard non-equivalent case tested, 2 Haar states have a miss chance below 1e-12. Product states cost the same and catch less; basis states miss differences that are only phases |
-| Choi check | When predicted at most 0.05 s, or at most 2× the input states (never above 12 qubits) | Exact, but costs 4× per extra qubit. In practice: up to about 8 qubits with a GPU, about 4–6 on the CPU |
-| Device | Whichever is predicted faster | The GPU has a fixed cost per gate, so the CPU wins below about 13 qubits |
-| Rewriter | When a proof would save at least 1 s of simulation | It costs about 0.5 s to start (Python), and step 5 still simulates one state. In practice: CPU from about 18 qubits at 1,000 gates, GPU from about 22–24 |
+| Choi check | When predicted at most 0.05 s, or at most 2× the input states (never above 12 qubits) | Exact, but costs 4× per extra qubit. In practice: up to about 6–7 qubits at 1,000 gates per circuit, on the CPU |
+| Device | Whichever is predicted faster, counting CUDA start-up | Each process pays about 0.15 s to start CUDA and the GPU has a fixed cost per gate, so the CPU wins below about 16–17 qubits. The GPU isn't even looked for (about 0.065 s) when the CPU plan is cheaper than that |
+| Rewriter | When a proof would save at least 2× the rewriter's predicted time | It costs about 0.4 s plus 0.08 s per thousand gates (and up to 6 s more searching on pairs of at most 128 gates); an inconclusive attempt saves nothing, and step 5 still simulates one state. In practice: CPU from about 19 qubits at 1,000 gates per circuit, GPU from about 23; never on circuits of 10^5 gates unless they are very wide |
+| Memory | Checked before any work | 2 input states and a working copy of 2^n × 16 bytes each (12 GiB at 28 qubits). A check that doesn't fit in RAM fails at once; one that doesn't fit on the GPU runs on the CPU (`--device gpu`: fails) |
 | Tolerance | 1e-9 | Rounding noise on equivalent pairs stayed below 1.3e-13 up to 10,000 gates; differences of 1e-8 in a rotation angle are still caught |
 
 The crossovers move on other hardware; every choice still gives a correct answer.
@@ -197,11 +200,11 @@ qcanopy sim circuit.qasm --input haar:42 --json
 states are written `|q[n-1] ... q[0]>`. `--top K` shows the K most likely states
 (default 16) and `--all` shows every state with nonzero probability. `--device` picks
 the backend as for `check`. The state vector takes 2^n × 16 bytes of memory (16 GiB at
-30 qubits).
+30 qubits); `sim` fails at once if that isn't available.
 
 **GPU or CPU.** `check` and `sim` use the GPU automatically when the build has CUDA
 support, a CUDA device is present, and the cost model predicts it is faster for the
-circuit (about 13 qubits and up); otherwise the CPU. `--device cpu` forces the
+circuit, CUDA start-up included (about 16–17 qubits and up); otherwise the CPU. `--device cpu` forces the
 CPU; `--device gpu` forces the GPU and exits with status 2 if it can't be used, saying
 whether the build lacks CUDA support or no device was found. The device used is shown
 as `[gpu]` / `[cpu]` in `check`'s result when it simulated, at the end of `sim`'s first
@@ -284,8 +287,9 @@ const qcanopy::EquivResult r =
 
 - The simulator runs one state at a time, on the CPU or one GPU. Batching states on the
   GPU and reusing shared computation across circuits are planned but not implemented yet.
-- The rewriter runs as a separate Python process (about 0.5 s per pair), so `check`
-  only uses it on circuits large enough to gain from it (`--rewrite on` forces it).
+- The rewriter runs as a separate Python process (about 0.4 s plus 0.08 s per thousand
+  gates), so `check` only uses it where a proof would save clearly more than that
+  (`--rewrite on` forces it).
 - The CPU simulator is single-threaded, and the cost model's constants come from one
   machine.
 - The rewriter runs on Linux and macOS only; on Windows `check` always simulates the

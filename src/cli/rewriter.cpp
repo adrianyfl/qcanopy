@@ -11,6 +11,7 @@
 #include <queue>
 #include <sstream>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -52,7 +53,9 @@ namespace qcanopy::cli {
                 throw RewriterError("residual has a different qubit count");
             const auto& nodes = dag.field("nodes").items();
             std::vector<Gate> gates;
-            std::vector<std::string> ids;
+            std::unordered_map<std::string, std::size_t> index;   // node id -> position in gates
+            gates.reserve(nodes.size());
+            index.reserve(nodes.size());
             for (const auto& node : nodes) {
                 const std::string& op = node.field("op").str();
                 const GateKind kind = kind_for(op);
@@ -69,13 +72,16 @@ namespace qcanopy::cli {
                         throw RewriterError("residual gate '" + op + "' has a symbolic parameter");
                     p[i] = ps[i].real();
                 }
+                if (!index.emplace(node.field("id").str(), gates.size()).second)
+                    throw RewriterError("residual has two gates with id '" + node.field("id").str() + "'");
                 gates.push_back(gi.nq == 1 ? make_gate(kind, q[0], p) : make_gate(kind, q[0], q[1]));
-                ids.push_back(node.field("id").str());
             }
 
+            // A hash lookup: a linear scan here made residuals of 10^5 gates take minutes.
             auto index_of = [&](const std::string& id) {
-                for (std::size_t i = 0; i < ids.size(); ++i) if (ids[i] == id) return i;
-                throw RewriterError("residual edge names unknown gate '" + id + "'");
+                const auto it = index.find(id);
+                if (it == index.end()) throw RewriterError("residual edge names unknown gate '" + id + "'");
+                return it->second;
             };
             std::vector<std::vector<std::size_t>> succ(gates.size());
             std::vector<std::size_t> indegree(gates.size(), 0);

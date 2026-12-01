@@ -72,7 +72,12 @@ namespace qcanopy::cli {
 
             const std::string& file = args.positional()[0];
             const Circuit c = load_circuit(file);
-            const bool gpu_present = allow_gpu(device) && Simulator::gpu_available();
+            // Probe for a GPU only if it could pay for itself, and fail fast without the memory.
+            const bool probe = device == Device::Gpu ||
+                               gpu_worth_probing(predict_seconds(c.n, c.size(), 1, false));
+            const bool gpu_present = allow_gpu(device) && probe && Simulator::gpu_available();
+            require_memory(state_bytes(c.n) + static_cast<std::uint64_t>(c.size()) * sizeof(Gate),
+                           "a state of 2^" + std::to_string(c.n) + " amplitudes");
             const Simulator simulator(choose_gpu(device, gpu_present, c.n, c.size(), 1));
             const StateVector out = simulator.execute(c, input_state(c.n, spec));
             const char* const dev = device_name(simulator.uses_gpu());

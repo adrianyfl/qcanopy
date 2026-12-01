@@ -285,6 +285,18 @@ namespace {
         try { stim.append(all_basis_states(n + 1)); } catch (const std::invalid_argument&) { threw = true; }
         CHECK(threw);
         CHECK(stim.size() == 10 && stim.kinds.size() == 10);
+
+        // Appending a temporary moves its states (same result as copying), into an empty
+        // batch or a non-empty one, and leaves the source empty.
+        Stimulus moved(n), source = haar_random_states(n, 2, 7);
+        moved.append(std::move(source));
+        CHECK(moved.size() == 2 && source.empty() && source.kinds.empty());
+        CHECK(same_state(moved.states[1], haar_random_states(n, 2, 7).states[1], 0.0));
+        moved.append(all_basis_states(n));
+        CHECK(moved.size() == 6 && moved.kinds[2] == StimulusKind::Basis);
+        threw = false;
+        try { moved.append(all_basis_states(n + 1)); } catch (const std::invalid_argument&) { threw = true; }
+        CHECK(threw && moved.size() == 6);
     }
 
     void test_execute_stimulus_batch() {

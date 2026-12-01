@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <complex>
+#include <cstdint>
 #include <cstdio>
 #include <sstream>
 #include <stdexcept>
@@ -180,6 +181,30 @@ namespace {
         CHECK(rejects_proof(with(kInconclusive, "\"inconclusive\"", "\"maybe\"")));
         CHECK(rejects_proof(with(kInconclusive, "\"inconclusive\"", "\"equivalent_up_to_global_phase\"")));
         CHECK(rejects_proof("{not json"));
+        CHECK(rejects_proof(with(kInconclusive, "\"id\":\"g2\"", "\"id\":\"g9\"")));  // duplicate id
+    }
+
+    // A long residual is read in linear time (it used to be quadratic: minutes at 10^5 gates).
+    // 50,000 gates listed in reverse, chained by edges, must come out in chain order.
+    void test_parse_long_residual() {
+        const int count = 50000;
+        std::string nodes, edges;
+        for (int i = count - 1; i >= 0; --i)
+            nodes += std::string(nodes.empty() ? "" : ",") + "{\"id\":\"g" + std::to_string(i) +
+                     "\",\"op\":\"rz\",\"qubits\":[0],\"params\":[" + std::to_string(i) + "]}";
+        for (int i = 0; i + 1 < count; ++i)
+            edges += std::string(edges.empty() ? "" : ",") + "{\"source\":\"g" + std::to_string(i) +
+                     "\",\"target\":\"g" + std::to_string(i + 1) + "\",\"qubit\":0}";
+        std::istringstream in(R"({"schema":"qrewrite-pair/1","swap_removal":{},
+            "layout":{"cores_used":false,"policy":"x"},
+            "proof":{"verdict":"inconclusive","proof":[],
+              "residual_left":{"schema":"qdag/1","num_qubits":1,"global_phase":0,"nodes":[)" + nodes +
+                              R"(],"edges":[)" + edges + R"(]},
+              "residual_right":{"schema":"qdag/1","num_qubits":1,"global_phase":0,"nodes":[],"edges":[]}}})");
+        const PairProof p = parse_pair_proof(in, 1);
+        bool ordered = p.left.size() == static_cast<std::size_t>(count);
+        for (int i = 0; ordered && i < count; ++i) ordered = p.left.gates[i].params[0] == i;
+        CHECK(ordered);
     }
 
     // ---- check_circuits without the rewriter (always available) ----
@@ -221,24 +246,54 @@ namespace {
         // Tiny: Choi on the CPU, even with a GPU (its fixed per-gate cost loses).
         CheckPlan p = plan_check(2, 10, 10, o, true);
         CHECK(p.choi && !p.gpu && !p.rewrite);
-        // 8 qubits, 1,000 gates each: Choi on the GPU if present (~0.03 s), states on the CPU if not
-        // (CPU Choi ~0.2 s against ~0.002 s for 2 states).
+        // 8 qubits, 1,000 gates each: 2 states on the CPU (~0.002 s), with or without a GPU. GPU
+        // Choi (~0.18 s with CUDA start-up) is neither cheap nor within 2x of the states.
         p = plan_check(8, 1000, 1000, o, true);
-        CHECK(p.choi && p.gpu && !p.rewrite);
+        CHECK(!p.choi && !p.gpu && !p.rewrite);
         p = plan_check(8, 1000, 1000, o, false);
         CHECK(!p.choi && !p.gpu && !p.rewrite);
-        // 14 qubits, 1,000 gates: states, GPU faster than CPU.
-        p = plan_check(14, 1000, 1000, o, true);
+        // 14 qubits, 1,000 gates: still the CPU (~0.1 s, under CUDA start-up alone).
+        CHECK(!plan_check(14, 1000, 1000, o, true).gpu);
+        // 18 qubits: the GPU wins (~0.27 s against ~1.6 s).
+        p = plan_check(18, 1000, 1000, o, true);
         CHECK(!p.choi && p.gpu && !p.rewrite);
-        CHECK(!plan_check(14, 1000, 1000, o, false).gpu);
-        // 20 qubits, 1,000 gates: on the CPU a proof saves ~3 s, so the rewriter runs; on the GPU
-        // one state costs ~0.2 s, less than the rewriter itself.
+        CHECK(!plan_check(18, 1000, 1000, o, false).gpu);
+        // 20 qubits, 1,000 gates: on the CPU a proof saves ~3 s, more than twice the rewriter's
+        // ~0.6 s, so it runs; on the GPU one state costs ~0.2 s, less than the rewriter itself.
         p = plan_check(20, 1000, 1000, o, false);
         CHECK(!p.choi && !p.gpu && p.rewrite && p.seconds > 5.0);
         p = plan_check(20, 1000, 1000, o, true);
         CHECK(!p.choi && p.gpu && !p.rewrite);
         // 24 qubits on the GPU: one state ~3 s, so the rewriter runs there too.
         CHECK(plan_check(24, 1000, 1000, o, true).rewrite);
+        // Grover, 14 qubits, mapped (144k vs 344k gates): a proof would save ~12 s on the CPU,
+        // but the rewriter is predicted at ~41 s (measured 40 s), so it is skipped.
+        p = plan_check(14, 144000, 344000, o, false);
+        CHECK(!p.rewrite && p.rewriter_seconds > 35.0 && p.seconds > 20.0);
+
+        // Memory: 2 states + a working copy, plus three copies of the gates.
+        p = plan_check(28, 1000, 1000, o, false);
+        CHECK(p.gpu_bytes == (std::uint64_t{4} << 30));
+        CHECK(p.host_bytes == 3 * (std::uint64_t{4} << 30) + 3 * 2000 * sizeof(Gate));
+        CHECK(p.memory_what.find("2 input states") != std::string::npos);
+        p = plan_check(2, 10, 10, o, false);   // Choi: one 4-qubit state and its copy
+        CHECK(p.choi && p.gpu_bytes == 256 && p.host_bytes == 512 + 3 * 20 * sizeof(Gate));
+
+        // The rewriter's cost: a search on tiny pairs, then linear in gates.
+        CHECK(predict_rewriter_seconds(100) > 6.0);
+        CHECK(predict_rewriter_seconds(2000) > 0.5 && predict_rewriter_seconds(2000) < 0.7);
+        CHECK(std::abs(predict_rewriter_seconds(463176) - 38.7) < 4.0);   // measured 38.7 s
+
+        // Probing for a GPU only when it could pay for itself.
+        CHECK(!should_probe_gpu(2, 10, 10, o));
+        CHECK(!should_probe_gpu(8, 1000, 1000, o));   // CPU Choi 0.2 s: not enough
+        CHECK(should_probe_gpu(20, 1000, 1000, o));
+        CheckOptions d;
+        d.device = Device::Gpu;
+        CHECK(should_probe_gpu(2, 10, 10, d));
+        d.device = Device::Cpu;
+        CHECK(!should_probe_gpu(20, 1000, 1000, d));
+        CHECK(!gpu_worth_probing(0.1) && gpu_worth_probing(1.0));
 
         // Options override the model.
         CheckOptions f;
@@ -261,8 +316,10 @@ namespace {
         // Never Choi automatically on a large width, however few gates.
         CHECK(!plan_check(kAutoChoiMaxQubits + 1, 0, 0, CheckOptions{}, true).choi);
 
-        // The cost model itself: CPU linear in amplitudes; GPU has a fixed cost per gate.
+        // The cost model itself: CPU linear in amplitudes; GPU has a fixed cost per gate and
+        // a start-up per process.
         CHECK(std::abs(predict_seconds(20, 2000, 1, false) - 3.1) < 0.2);   // measured 3.1 s
+        CHECK(predict_seconds(2, 0, 1, true) >= cost::kGpuStartup);
         CHECK(predict_seconds(12, 2000, 1, true) > predict_seconds(12, 2000, 1, false));
         CHECK(predict_seconds(16, 2000, 1, true) < predict_seconds(16, 2000, 1, false));
         CHECK(choose_gpu(Device::Auto, true, 20, 2000, 1) && !choose_gpu(Device::Auto, false, 20, 2000, 1));
@@ -354,6 +411,22 @@ namespace {
         CHECK(!Simulator::gpu_available() || Simulator::built_with_cuda());
     }
 
+    // Memory helpers. available_memory() is known on Linux and Windows; nothing fits 2^64 bytes.
+    void test_memory() {
+        CHECK(state_bytes(0) == 16 && state_bytes(30) == (std::uint64_t{16} << 30));
+        CHECK(format_bytes(std::uint64_t{3} << 29) == "1.5 GiB" && format_bytes(std::uint64_t{320} << 20) == "320 MiB");
+#if defined(__linux__) || defined(_WIN32)
+        const auto avail = available_memory();
+        CHECK(avail && *avail > 0);
+        bool threw = false;
+        try { require_memory(UINT64_MAX, "the test"); } catch (const std::runtime_error& e) {
+            threw = std::string(e.what()).find("not enough memory: the test needs") == 0;
+        }
+        CHECK(threw);
+#endif
+        require_memory(1, "one byte");   // never throws
+    }
+
     void test_width_mismatch() {
         bool threw = false;
         try { check_circuits(qasm(1, ""), qasm(2, ""), CheckOptions{}); } catch (const std::invalid_argument&) { threw = true; }
@@ -368,6 +441,7 @@ int main() {
     test_args();
     test_build_stimulus();
     test_parse_pair_proof();
+    test_parse_long_residual();
     test_fallback_when_rewriter_fails();
     test_default_small_pair();
     test_plan();
@@ -382,6 +456,7 @@ int main() {
 #endif
     test_device();
     test_width_mismatch();
+    test_memory();
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::printf("all tests passed\n");
     return 0;

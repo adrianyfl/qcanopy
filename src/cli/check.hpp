@@ -7,15 +7,21 @@
 // 2. A plan is made (plan_check): the Choi check or input states, CPU or GPU, and whether to
 //    run the rewriter, each chosen from the predicted cost (common.hpp, cost model) unless
 //    an option fixes it. The rules come from the equivalence testbench (profiling/equiv on
-//    branch profile/qcanopy):
+//    branch profile/qcanopy) and the benchmark-pair run (profiling/check, same branch):
 //      - Input states: 2 Haar-random states. On every hard non-equivalent case tested, they
 //        reach a miss chance below 1e-12; product and basis states added nothing.
 //      - Choi: used whenever it is cheap (kChoiFreeSeconds, or kChoiRatio times the states'
 //        cost). It is exact, but costs 4x per extra qubit, so in practice for small circuits.
-//      - Device: whichever is predicted faster; the GPU's fixed per-gate cost loses below
-//        about 13 qubits.
-//      - Rewriter: only when a proof would save at least kRewriterMinSavings, since it costs
-//        about 0.5 s to start and step 5 still simulates one state of the full circuits.
+//      - Device: whichever is predicted faster, counting CUDA start-up (about 0.15 s), so
+//        the CPU below about 16 qubits. The GPU is not even probed for (about 0.065 s) when
+//        the CPU plan costs less than the GPU's fixed costs (should_probe_gpu).
+//      - Rewriter: only when a proof would save at least kRewriterRatio times its predicted
+//        cost (predict_rewriter_seconds, which grows with the gate count), since an
+//        inconclusive attempt saves nothing and step 5 still simulates one state of the
+//        full circuits.
+//    The plan also says how much memory step 4 needs (host_bytes, gpu_bytes). Before any
+//    work, a GPU plan that does not fit on the GPU falls back to the CPU (Device::Auto) or
+//    fails (--device gpu), and a plan that does not fit in RAM fails with a message.
 // 3. If the plan says so, the pair goes to the Python pair prover (rewriter.hpp), which
 //    removes common boundaries, gate/inverse pairs and library identities. If it proves the
 //    pair, step 4 is skipped. If it is inconclusive, only the residual it leaves is checked:
@@ -61,10 +67,24 @@ namespace qcanopy::cli {
     inline constexpr double kChoiRatio = 2.0;
     inline constexpr int kAutoChoiMaxQubits = 12;
 
-    // Auto runs the rewriter when a proof would save at least this much simulation. The
-    // rewriter's own cost is 0.45-0.6 s whatever the size (Python start-up), and an
-    // inconclusive attempt saves nothing, hence about twice that.
-    inline constexpr double kRewriterMinSavings = 1.0;
+    // Rewriter cost, measured with `python run.py pair` on the benchmark pairs (Ryzen 7 9700X):
+    // about 0.4 s to start, plus about 83 us per gate of both circuits for peeling and
+    // inverse cancellation (11.7k gates 1.0 s, 173k 12.9 s, 463k 38.7 s). If at most
+    // kRewriterSearchGates gates are left after that, it also searches for a proof for up to
+    // kRewriterSearchSeconds (run.py --base-seconds), so tiny pairs take up to 6.6 s.
+    inline constexpr double kRewriterStartSeconds = 0.4;
+    inline constexpr double kRewriterPerGate = 8.3e-5;
+    inline constexpr std::size_t kRewriterSearchGates = 128;
+    inline constexpr double kRewriterSearchSeconds = 6.0;
+
+    // Auto runs the rewriter when a proof would save at least kRewriterRatio times its
+    // predicted cost: an inconclusive attempt saves nothing (on the benchmark pairs it proved
+    // none of the large ones). For a few thousand gates this is about 1 s, as before.
+    inline constexpr double kRewriterRatio = 2.0;
+
+    // Predicted seconds for the rewriter on a pair with `gates` gates in total. The search is
+    // counted only when it is certain (gates <= kRewriterSearchGates).
+    double predict_rewriter_seconds(std::size_t gates);
 
     enum class Method : uint8_t {
         Auto,     // Choi when cheap (above), otherwise the input states
@@ -73,7 +93,7 @@ namespace qcanopy::cli {
     };
 
     enum class RewriteMode : uint8_t {
-        Auto,     // when a proof would save at least kRewriterMinSavings
+        Auto,     // when a proof would save at least kRewriterRatio times its cost
         On,
         Off,
     };
@@ -98,10 +118,14 @@ namespace qcanopy::cli {
 
     // What check_circuits() will do, decided from sizes and options before any work.
     struct CheckPlan {
-        bool choi = false;         // Choi check instead of input states
-        bool gpu = false;          // simulate on the GPU
-        bool rewrite = false;      // run the pair prover first
-        double seconds = 0.0;      // predicted cost of step 4 on the full circuits (no rewriter)
+        bool choi = false;              // Choi check instead of input states
+        bool gpu = false;               // simulate on the GPU
+        bool rewrite = false;           // run the pair prover first
+        double seconds = 0.0;           // predicted cost of step 4 on the full circuits (no rewriter)
+        double rewriter_seconds = 0.0;  // predicted cost of the rewriter (whether or not it runs)
+        std::uint64_t host_bytes = 0;   // peak RAM of step 4: input states, working copy, circuits
+        std::uint64_t gpu_bytes = 0;    // device memory of step 4 if gpu (one state vector)
+        std::string memory_what;        // what host_bytes holds, for the error message
     };
 
     enum class RewriteStatus : uint8_t {
@@ -141,8 +165,14 @@ namespace qcanopy::cli {
     CheckPlan plan_check(int n, std::size_t gates_a, std::size_t gates_b, const CheckOptions& opts,
                          bool gpu_present);
 
+    // Whether check_circuits() should ask the driver for a GPU: always for --device gpu, never
+    // for --device cpu, and for auto only if the costliest option the plan could move to the
+    // GPU is predicted to take longer on the CPU than the GPU's fixed costs plus the probe.
+    bool should_probe_gpu(int n, std::size_t gates_a, std::size_t gates_b, const CheckOptions& opts);
+
     // Runs steps 2 to 5 above. Throws std::invalid_argument if a.n != b.n, UsageError for an
-    // impossible plan, and std::runtime_error for --device gpu without a GPU.
+    // impossible plan, and std::runtime_error for --device gpu without a GPU or when the plan
+    // does not fit in memory (checked before any work).
     CheckOutcome check_circuits(const Circuit& a, const Circuit& b, const CheckOptions& opts);
 
     // Loads opts.file_a / opts.file_b, checks them, and writes the report to `out`

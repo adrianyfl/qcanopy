@@ -58,6 +58,23 @@ namespace qcanopy {
         return *this;
     }
 
+    Stimulus& Stimulus::append(Stimulus&& other){
+        if (other.num_qbits != num_qbits) {
+            throw std::invalid_argument("Stimulus::append: qubit count mismatch");
+        }
+        if (states.empty()) {
+            states = std::move(other.states);
+            kinds = std::move(other.kinds);
+        } else {
+            states.reserve(states.size() + other.states.size());
+            for (auto& s : other.states) states.push_back(std::move(s));
+            kinds.insert(kinds.end(), other.kinds.begin(), other.kinds.end());
+        }
+        other.states.clear();
+        other.kinds.clear();
+        return *this;
+    }
+
     Simulator::Simulator(bool allow_gpu) : use_gpu_(allow_gpu && gpu_available()) {}
 
     bool Simulator::built_with_cuda() {
@@ -73,6 +90,14 @@ namespace qcanopy {
         return cuda::device_available();
 #else
         return false;
+#endif
+    }
+
+    std::size_t Simulator::gpu_free_memory() {
+#ifdef QCANOPY_HAS_CUDA
+        return gpu_available() ? cuda::free_memory() : 0;
+#else
+        return 0;
 #endif
     }
 

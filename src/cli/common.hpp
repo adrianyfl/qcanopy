@@ -82,20 +82,50 @@ namespace qcanopy::cli {
     // linearly in amplitudes; the GPU has a fixed cost per gate (kernel launch) that dominates
     // below about 2^16 amplitudes. The fit is within about 30% from 2 to 24 qubits and 100 to
     // 10,000 gates. The model only ranks options, so other machines shift the crossovers
-    // somewhat but every choice it makes stays correct; it does not include CUDA start-up.
+    // somewhat but every choice it makes stays correct.
+    //
+    // The two per-process GPU costs were measured with whole `qcanopy check` runs on a 4-qubit
+    // pair (profiling/check on branch profile/qcanopy): 12.5 ms on the CPU, 79 ms when a GPU is
+    // probed for but not used, 236 ms on the GPU.
     namespace cost {
         inline constexpr double kCpuPerGateAmp = 1.5e-9;   // s per gate per amplitude
         inline constexpr double kGpuPerGate = 6e-6;        // s per gate, independent of size
         inline constexpr double kGpuPerGateAmp = 9e-11;    // s per gate per amplitude
         inline constexpr double kGpuPerCheck = 3e-3;       // s per call (transfers, synchronization)
+        inline constexpr double kGpuStartup = 0.15;        // s once per process (CUDA context)
+        inline constexpr double kGpuProbe = 0.065;         // s to ask the driver whether a GPU exists
     }
 
-    // Predicted seconds to simulate `gates` gates on `runs` input states of `qubits` qubits.
+    // Predicted seconds to simulate `gates` gates on `runs` input states of `qubits` qubits,
+    // including the GPU's start-up (a process makes one such prediction count).
     double predict_seconds(int qubits, std::size_t gates, std::size_t runs, bool gpu);
+
+    // Whether probing for a GPU can pay for itself when the best CPU option is predicted to
+    // take cpu_seconds: the GPU can never take less than its fixed costs, so below those the
+    // probe alone would make the run slower.
+    bool gpu_worth_probing(double cpu_seconds);
 
     // The device for that work: Gpu and Cpu are honoured (allow_gpu() checks Gpu first); Auto
     // picks the GPU iff gpu_present and the model predicts it is faster.
     bool choose_gpu(Device device, bool gpu_present, int qubits, std::size_t gates, std::size_t runs);
+
+    // ---- Memory ----
+
+    // Bytes of one state vector on q qubits (16 * 2^q).
+    std::uint64_t state_bytes(int qubits);
+
+    // Bytes this process can still allocate, as far as the OS says: the smallest of free RAM
+    // (MemAvailable on Linux, available physical memory on Windows), the cgroup's memory
+    // limit minus its usage, and the address-space limit (RLIMIT_AS) minus what is mapped.
+    // nullopt when none of these can be read; callers then skip the check.
+    std::optional<std::uint64_t> available_memory();
+
+    // Throws std::runtime_error ("not enough memory: <what> needs X GiB, but only Y GiB is
+    // available") if `bytes` exceeds available_memory().
+    void require_memory(std::uint64_t bytes, const std::string& what);
+
+    // "1.5 GiB" / "320 MiB".
+    std::string format_bytes(std::uint64_t bytes);
 
     // Reads a circuit (see the header comment). Throws ParseError ("file:line:column: ...")
     // for bad QASM and std::runtime_error ("file: ...") otherwise.

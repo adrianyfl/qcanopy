@@ -10,6 +10,7 @@
 #include <exception>
 #include <iomanip>
 #include <iostream>
+#include <optional>
 #include <set>
 
 namespace qcanopy::cli {
@@ -22,8 +23,9 @@ namespace qcanopy::cli {
         "\n"
         "By default every choice below is made from the circuits' size: the Choi check when it\n"
         "is cheap (small circuits; exact), otherwise 2 Haar-random states; the CPU or GPU,\n"
-        "whichever is predicted faster; and the rewriter only when a proof would save at least\n"
-        "a second of simulation.\n"
+        "whichever is predicted faster (CUDA start-up included); and the rewriter only when a\n"
+        "proof would save at least twice the rewriter's predicted time. A check that cannot fit\n"
+        "in memory fails at once.\n"
         "\n"
         "  --method M        auto (default), choi (exact; one run on 2n qubits, so n <= 16), or\n"
         "                    states (the input states below).\n"
@@ -46,7 +48,8 @@ namespace qcanopy::cli {
         "  --help            Show this help.\n"
         "\n"
         "The rewriter (rewriting/run.py pair) removes common boundaries, inverse pairs and\n"
-        "library identities; only what it leaves is checked. It takes about 0.5 s to start. If it\n"
+        "library identities; only what it leaves is checked. It takes about 0.4 s plus 0.08 s per\n"
+        "thousand gates, and up to 6 s more searching when few gates are left. If it\n"
         "cannot run, the full circuits are checked instead. Environment: QCANOPY_PYTHON\n"
         "(interpreter), QCANOPY_REWRITER (directory holding run.py).\n"
         "\n"
@@ -254,6 +257,23 @@ namespace qcanopy::cli {
         return stim;
     }
 
+    double predict_rewriter_seconds(std::size_t gates) {
+        return kRewriterStartSeconds + kRewriterPerGate * static_cast<double>(gates) +
+               (gates <= kRewriterSearchGates ? kRewriterSearchSeconds : 0.0);
+    }
+
+    bool should_probe_gpu(int n, std::size_t gates_a, std::size_t gates_b, const CheckOptions& opts) {
+        if (opts.device != Device::Auto) return opts.device == Device::Gpu;
+        const std::size_t gates = gates_a + gates_b;
+        // The options a GPU could take over: the input states always, the Choi check when the
+        // plan could pick it.
+        double cpu = opts.method == Method::Choi ? 0.0 : predict_seconds(n, gates, stimulus_size(n, opts), false);
+        const bool choi_possible = opts.method == Method::Choi ||
+                                   (opts.method == Method::Auto && 2 * n <= kMaxQubits && n <= kAutoChoiMaxQubits);
+        if (choi_possible) cpu = std::max(cpu, predict_seconds(2 * n, gates, 1, false));
+        return gpu_worth_probing(cpu);
+    }
+
     CheckPlan plan_check(int n, std::size_t gates_a, std::size_t gates_b, const CheckOptions& opts,
                          bool gpu_present) {
         const std::size_t gates = gates_a + gates_b;   // one miter run applies both circuits
@@ -282,6 +302,7 @@ namespace qcanopy::cli {
         }
         plan.gpu = plan.choi ? choi_gpu : states_gpu;
         plan.seconds = plan.choi ? choi : states;
+        plan.rewriter_seconds = predict_rewriter_seconds(gates);
 
         switch (opts.rewrite) {
             case RewriteMode::On: plan.rewrite = true; break;
@@ -289,9 +310,27 @@ namespace qcanopy::cli {
             case RewriteMode::Auto: {
                 // A proof replaces step 4 with step 5's single state on the full circuits.
                 const double phase_run = predict_seconds(n, gates, 1, plan.gpu);
-                plan.rewrite = plan.seconds - phase_run >= kRewriterMinSavings;
+                plan.rewrite = plan.seconds - phase_run >= kRewriterRatio * plan.rewriter_seconds;
                 break;
             }
+        }
+
+        // Peak memory of step 4. The input states all exist at once, plus the copy being
+        // simulated (Simulator::execute_each); the Choi check has one 2n-qubit state and its
+        // copy. Circuits: A, B and the miter (or Choi circuit), each up to `gates` gates. Step 5
+        // needs two n-qubit states, never more than step 4. The rewriter runs before any of
+        // this is allocated.
+        const std::uint64_t circuit_bytes = 3 * static_cast<std::uint64_t>(gates) * sizeof(Gate);
+        if (plan.choi) {
+            plan.gpu_bytes = state_bytes(2 * n);
+            plan.host_bytes = 2 * plan.gpu_bytes + circuit_bytes;
+            plan.memory_what = "the Choi check (a state of 2^" + std::to_string(2 * n) + " amplitudes and its copy)";
+        } else {
+            const std::size_t k = stimulus_size(n, opts);
+            plan.gpu_bytes = state_bytes(n);
+            plan.host_bytes = (static_cast<std::uint64_t>(k) + 1) * plan.gpu_bytes + circuit_bytes;
+            plan.memory_what = "the check (" + std::to_string(k) + " input state" + (k == 1 ? "" : "s") +
+                               " and a working copy, 2^" + std::to_string(n) + " amplitudes each)";
         }
         return plan;
     }
@@ -304,26 +343,50 @@ namespace qcanopy::cli {
         r.gates_a = a.size();
         r.gates_b = b.size();
 
-        // Step 2 (allow_gpu throws for --device gpu without a GPU).
-        const bool gpu_present = allow_gpu(opts.device) && Simulator::gpu_available();
+        // Step 2 (allow_gpu throws for --device gpu without a GPU). Probing costs ~0.065 s, so
+        // skip it when the GPU cannot win anyway.
+        const bool gpu_present = allow_gpu(opts.device) && should_probe_gpu(a.n, r.gates_a, r.gates_b, opts) &&
+                                 Simulator::gpu_available();
         r.plan = plan_check(a.n, r.gates_a, r.gates_b, opts, gpu_present);
+
+        // Memory, before any work: a check that does not fit in RAM fails (checked first: the
+        // host holds the states on either device, and asking the GPU starts CUDA); a state that
+        // does not fit on the GPU moves to the CPU (auto) or fails (--device gpu). Like the
+        // CUDA evolve, leave 10% of the GPU's free memory.
+        require_memory(r.plan.host_bytes, r.plan.memory_what);
+        if (r.plan.gpu) {
+            const std::size_t free = Simulator::gpu_free_memory();
+            if (r.plan.gpu_bytes > free / 10 * 9) {
+                if (opts.device == Device::Gpu)
+                    throw std::runtime_error("not enough GPU memory: a state of 2^" +
+                                             std::to_string(r.plan.choi ? 2 * a.n : a.n) + " amplitudes needs " +
+                                             format_bytes(r.plan.gpu_bytes) + ", but only " + format_bytes(free) +
+                                             " is free on the GPU; try --device cpu");
+                r.plan = plan_check(a.n, r.gates_a, r.gates_b, opts, false);
+                require_memory(r.plan.host_bytes, r.plan.memory_what);   // the CPU plan may differ
+            }
+        }
+
         const EquivalenceChecker checker(opts.tol, r.plan.gpu);
         r.used_gpu = checker.simulator().uses_gpu();
 
         // Step 3: let the prover shrink the pair to residuals with A ~ B iff res_A ~ res_B.
-        Circuit a_mid = a, b_mid = b;
+        // Without it, step 4 reads A and B directly (no copies: they can be 10^5 gates).
+        std::optional<Circuit> a_res, b_res;
         if (r.plan.rewrite) {
             try {
                 PairProof proof = prove_pair(a, b, opts.rewriter);
                 r.rewrite = proof.proved ? RewriteStatus::Proved : RewriteStatus::Inconclusive;
                 r.proof_steps = proof.steps;
-                a_mid = std::move(proof.left);
-                b_mid = std::move(proof.right);
+                a_res = std::move(proof.left);
+                b_res = std::move(proof.right);
             } catch (const RewriterError& e) {
                 r.rewrite = RewriteStatus::Failed;
                 r.rewrite_error = e.what();
             }
         }
+        const Circuit& a_mid = a_res ? *a_res : a;
+        const Circuit& b_mid = b_res ? *b_res : b;
         r.residual_a = a_mid.size();
         r.residual_b = b_mid.size();
 

@@ -51,7 +51,10 @@ namespace qcanopy {
         Stimulus& add(StateVector s, StimulusKind kind = StimulusKind::Custom);
 
         // Appends all of `other`, preserving order. Throws std::invalid_argument on width mismatch.
+        // The rvalue overload moves the states instead of copying them (no second copy of
+        // each state vector at the peak).
         Stimulus& append(const Stimulus& other);
+        Stimulus& append(Stimulus&& other);
 
         std::size_t size() const { return states.size(); }
         bool empty() const { return states.empty(); }
@@ -74,6 +77,8 @@ namespace qcanopy {
         static bool built_with_cuda();
         // True if built_with_cuda() and a CUDA device is present at run time.
         static bool gpu_available();
+        // Free bytes on the CUDA device (creates the CUDA context); 0 without a GPU.
+        static std::size_t gpu_free_memory();
 
         // Executes a flattened circuit and returns the final state.
         StateVector execute(const Circuit& circuit) const;
