@@ -55,6 +55,9 @@ namespace {
         CHECK(parse({"--help"}).help);
         CHECK(parse({"a", "--help", "--bogus"}).help);
         CHECK(parse({"a", "b", "--overlap"}).rewriter.overlap);
+        CHECK(parse({"a", "b"}).threads == 0 && parse({"a", "b", "--threads", "auto"}).threads == 0);
+        CHECK(parse({"a", "b", "--threads", "4"}).threads == 4);
+        CHECK(rejects({"a", "b", "--threads", "0"}) && rejects({"a", "b", "--threads", "x"}));
         CHECK(parse({"a", "b", "--overlap"}).rewrite == RewriteMode::On);        // --overlap implies on
         CHECK(parse({"a", "b", "--overlap", "--rewrite", "auto"}).rewrite == RewriteMode::Auto);
         CHECK(parse({"a", "b", "--rewrite", "on"}).rewrite == RewriteMode::On);
@@ -242,7 +245,10 @@ namespace {
     // ---- plan_check: the automatic choices, from the testbench's cost model ----
 
     void test_plan() {
-        const CheckOptions o{};
+        // One thread, so the expectations do not depend on this machine's cores (threaded
+        // plans are checked in test_plan_threads).
+        CheckOptions o{};
+        o.threads = 1;
         // Tiny: Choi on the CPU, even with a GPU (its fixed per-gate cost loses).
         CheckPlan p = plan_check(2, 10, 10, o, true);
         CHECK(p.choi && !p.gpu && !p.rewrite);
@@ -302,6 +308,7 @@ namespace {
         f.device = Device::Gpu;
         CHECK(plan_check(2, 10, 10, f, true).gpu);
         f = CheckOptions{};
+        f.threads = 1;
         f.rewrite = RewriteMode::Off;
         CHECK(!plan_check(20, 1000, 1000, f, false).rewrite);
         f.rewrite = RewriteMode::On;
@@ -324,6 +331,31 @@ namespace {
         CHECK(predict_seconds(16, 2000, 1, true) < predict_seconds(16, 2000, 1, false));
         CHECK(choose_gpu(Device::Auto, true, 20, 2000, 1) && !choose_gpu(Device::Auto, false, 20, 2000, 1));
         CHECK(!choose_gpu(Device::Auto, true, 4, 2000, 1) && choose_gpu(Device::Gpu, true, 4, 2000, 1));
+    }
+
+    // The plan with CPU threads: the CPU gets faster from Simulator::kParallelMinQubits.
+    void test_plan_threads() {
+        // The speed-up model (fitted on the 9700X).
+        CHECK(cpu_speedup(1, 20, 2) == 1.0);
+        CHECK(std::abs(cpu_speedup(2, 20, 2) - 1.6) < 1e-12);
+        CHECK(cpu_speedup(8, 20, 2) == cost::kCpuMaxSpeedup && cpu_speedup(8, 24, 2) == cost::kCpuMaxSpeedupLarge);
+        CHECK(cpu_speedup(8, 10, 1) == 1.0 && cpu_speedup(8, 10, 16) == 8.0 && cpu_speedup(8, 10, 12) == 6.0);
+        CHECK(predict_seconds(20, 2000, 1, false, 8) < predict_seconds(20, 2000, 1, false, 1) / 3.0);
+
+        if (!Simulator::built_with_openmp()) return;   // --threads 8 resolves to 1
+        CheckOptions one{}, eight{};
+        one.threads = 1;
+        eight.threads = 8;
+        // 16 qubits, 1,000 gates each: the GPU beats one thread (~0.2 s vs ~0.4 s) but not
+        // eight (~0.12 s).
+        CHECK(plan_check(16, 1000, 1000, one, true).gpu);
+        CHECK(!plan_check(16, 1000, 1000, eight, true).gpu);
+        // 16 states of 10 qubits on 8 threads: each thread has its own working copy.
+        eight.method = Method::States;
+        eight.count = 16;
+        const CheckPlan p = plan_check(10, 1000, 1000, eight, false);
+        CHECK(p.host_bytes == (16 + 8) * state_bytes(10) + 3 * 2000 * sizeof(Gate));
+        CHECK(p.memory_what.find("8 working copies") != std::string::npos);
     }
 
     void test_no_rewrite() {
@@ -445,6 +477,7 @@ int main() {
     test_fallback_when_rewriter_fails();
     test_default_small_pair();
     test_plan();
+    test_plan_threads();
     test_no_rewrite();
 #if QCANOPY_TEST_HAVE_PYTHON
     test_rewriter_proves();

@@ -67,11 +67,37 @@ namespace qcanopy {
     using OutputVisitor = std::function<Control(std::size_t, const StateVector&)>;
 
     // Core simulator engine.
+    //
+    // CPU multithreading (OpenMP, if the build has it). Two levels, never both at once:
+    //   - Inside each gate, for states of at least kParallelMinQubits qubits: the amplitude
+    //     pairs of one gate are split across threads, and all threads finish a gate before the
+    //     next starts. Results are bit-identical to one thread (no sums are reordered).
+    //   - Across the states of a batch (execute_each, execute on a Stimulus), for smaller
+    //     states, where one gate is too little work to split: each thread runs whole states.
+    // The GPU backend is unaffected.
     class Simulator {
     public:
-        // Uses the CUDA backend if allow_gpu and gpu_available(); otherwise the CPU.
-        explicit Simulator(bool allow_gpu = true);
+        // States of at least this many qubits are split across threads inside each gate.
+        static constexpr int kParallelMinQubits = 14;
+
+        // Uses the CUDA backend if allow_gpu and gpu_available(); otherwise the CPU, with
+        // `threads` threads (0 = default_threads(); 1 = single-threaded).
+        explicit Simulator(bool allow_gpu = true, int threads = 0);
         bool uses_gpu() const { return use_gpu_; }
+        // CPU threads this simulator may use (>= 1; 1 without OpenMP).
+        int threads() const { return threads_; }
+        // CPU threads it actually uses for `states` states of n qubits through `gates` gates:
+        // threads() inside each gate from kParallelMinQubits, up to one per state below that
+        // if the batch is worth it, else 1 (also 1 on the GPU).
+        int threads_used(int n, std::size_t gates, std::size_t states) const;
+
+        // True if this build has OpenMP.
+        static bool built_with_openmp();
+        // Threads used for `threads = 0`: OMP_NUM_THREADS if set, else one per physical core
+        // this process may run on (not per hardware thread; see sim.cpp); 1 without OpenMP.
+        static int default_threads();
+        // What a `threads` argument resolves to: 0 -> default_threads(); 1 without OpenMP.
+        static int resolve_threads(int threads);
 
         // True if this build was compiled with CUDA (a CUDA compiler was found by CMake).
         static bool built_with_cuda();
@@ -98,8 +124,8 @@ namespace qcanopy {
         // States with index < i always run to completion, so the caller sees every result
         // up to the first stop: the lowest failing index is found regardless of timing.
         //
-        // Currently serial and in index order, but callers must not rely on that: once this
-        // is parallelized, on_output may be called concurrently and out of order, so it must
+        // With more than one thread and states below kParallelMinQubits, states run
+        // concurrently: on_output may then be called concurrently and out of order, so it must
         // be thread-safe. Throws std::invalid_argument if stimulus.num_qbits != circuit.n.
         void execute_each(const Circuit& circuit, const Stimulus& stimulus, const OutputVisitor& on_output) const;
 
@@ -108,6 +134,11 @@ namespace qcanopy {
 
     private:
         bool use_gpu_ = false;
+        int threads_ = 1;
+
+        // Whether a batch of `count` states of n qubits through `gates` gates is run one
+        // state per thread: only below kParallelMinQubits, on the CPU, with enough work.
+        bool per_state(int n, std::size_t gates, std::size_t count) const;
         // Gates applied between cancellation checks inside a single run.
         static constexpr std::size_t kCancelCheckInterval = 64;
 
@@ -117,9 +148,11 @@ namespace qcanopy {
         bool evolve(const Circuit& circuit, StateVector& state,
                     const std::atomic<std::size_t>* stop_at = nullptr, std::size_t index = 0) const;
 
-        // Core bitwise application of unitary matrices.
-        void apply_1q_gate(StateVector& state, const Gate& gate) const;
-        void apply_2q_gate(StateVector& state, const Gate& gate) const;
+        // Core bitwise application of unitary matrices. With split, the loop over amplitudes is
+        // shared by the threads of evolve's parallel region (call it from every thread of the
+        // team); otherwise it is a plain loop.
+        void apply_1q_gate(StateVector& state, const Gate& gate, bool split = false) const;
+        void apply_2q_gate(StateVector& state, const Gate& gate, bool split = false) const;
     };
 
 } // namespace qcanopy

@@ -29,6 +29,8 @@ namespace qcanopy::cli {
             "  --all          Show every basis state with nonzero probability.\n"
             "  --device DEV   auto (default; the GPU if one is detected and the circuit is large\n"
             "                 enough to gain from it), gpu (fail if none), or cpu.\n"
+            "  --threads N    CPU simulator threads: auto (default) or a number; 1 turns\n"
+            "                 multithreading off. Only states of 14+ qubits are split.\n"
             "  --json         Print the shown amplitudes as one JSON object.\n"
             "  --help         Show this help.\n"
             "\n"
@@ -61,7 +63,7 @@ namespace qcanopy::cli {
 
     int sim_main(int argc, const char* const* argv) {
         return guarded("sim", [&] {
-            const Args args(argc, argv, {"--all", "--json"}, {"--input", "--top", "--device"});
+            const Args args(argc, argv, {"--all", "--json"}, {"--input", "--top", "--device", "--threads"});
             if (args.help()) { std::cout << help; return kExitOk; }
             args.expect_positional(1, 1, "one circuit file");
             if (args.has("--all") && args.has("--top")) throw UsageError("--all and --top cannot be combined");
@@ -69,18 +71,22 @@ namespace qcanopy::cli {
                 : static_cast<std::size_t>(parse_uint("--top", args.get("--top").value_or("16")));
             const std::string spec = args.get("--input").value_or("zero");
             const Device device = parse_device("--device", args.get("--device").value_or("auto"));
+            const int threads_opt = parse_threads("--threads", args.get("--threads").value_or("auto"));
+            const int threads = Simulator::resolve_threads(threads_opt);
 
             const std::string& file = args.positional()[0];
             const Circuit c = load_circuit(file);
             // Probe for a GPU only if it could pay for itself, and fail fast without the memory.
             const bool probe = device == Device::Gpu ||
-                               gpu_worth_probing(predict_seconds(c.n, c.size(), 1, false));
+                               gpu_worth_probing(predict_seconds(c.n, c.size(), 1, false, threads));
             const bool gpu_present = allow_gpu(device) && probe && Simulator::gpu_available();
             require_memory(state_bytes(c.n) + static_cast<std::uint64_t>(c.size()) * sizeof(Gate),
                            "a state of 2^" + std::to_string(c.n) + " amplitudes");
-            const Simulator simulator(choose_gpu(device, gpu_present, c.n, c.size(), 1));
+            const Simulator simulator(choose_gpu(device, gpu_present, c.n, c.size(), 1, threads), threads_opt);
             const StateVector out = simulator.execute(c, input_state(c.n, spec));
-            const char* const dev = device_name(simulator.uses_gpu());
+            const int used = simulator.threads_used(c.n, c.size(), 1);
+            const std::string dev = std::string(device_name(simulator.uses_gpu())) +
+                                    (used > 1 ? ", " + std::to_string(used) + " threads" : "");
 
             // Nonzero entries, most likely first (ties by index).
             std::vector<uint64_t> shown;
@@ -95,7 +101,8 @@ namespace qcanopy::cli {
             if (args.has("--json")) {
                 std::cout << std::setprecision(17) << "{\"file\":" << json_string(file) << ",\"qubits\":" << c.n
                           << ",\"gates\":" << c.size() << ",\"input\":" << json_string(spec)
-                          << ",\"device\":\"" << dev << "\""
+                          << ",\"device\":\"" << device_name(simulator.uses_gpu()) << "\""
+                          << ",\"threads\":" << used
                           << ",\"nonzero\":" << nonzero << ",\"amplitudes\":[";
                 for (std::size_t k = 0; k < shown.size(); ++k) {
                     const uint64_t i = shown[k];

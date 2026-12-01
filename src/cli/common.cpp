@@ -93,6 +93,13 @@ namespace qcanopy::cli {
 
     const char* device_name(bool gpu) { return gpu ? "gpu" : "cpu"; }
 
+    int parse_threads(const std::string& key, const std::string& s) {
+        if (s == "auto") return 0;
+        const uint64_t v = parse_uint(key, s);
+        if (v < 1 || v > 4096) throw UsageError(key + " expects auto or a thread count from 1 to 4096, got '" + s + "'");
+        return static_cast<int>(v);
+    }
+
     bool allow_gpu(Device device) {
         if (device == Device::Cpu) return false;
         if (device == Device::Gpu && !Simulator::gpu_available())
@@ -102,10 +109,21 @@ namespace qcanopy::cli {
         return true;
     }
 
-    double predict_seconds(int qubits, std::size_t gates, std::size_t runs, bool gpu) {
+    double cpu_speedup(int threads, int qubits, std::size_t runs) {
+        if (threads <= 1) return 1.0;
+        if (qubits >= Simulator::kParallelMinQubits)
+            return std::min(qubits <= cost::kCpuCacheQubits ? cost::kCpuMaxSpeedup : cost::kCpuMaxSpeedupLarge,
+                            1.0 + cost::kCpuThreadGain * (threads - 1));
+        // One state per thread: whole states in parallel, in rounds of `threads`.
+        if (runs <= 1) return 1.0;
+        const double rounds = std::ceil(static_cast<double>(runs) / threads);
+        return static_cast<double>(runs) / rounds;
+    }
+
+    double predict_seconds(int qubits, std::size_t gates, std::size_t runs, bool gpu, int threads) {
         const double amps = std::ldexp(1.0, qubits);
         const double work = static_cast<double>(gates) * static_cast<double>(runs);
-        if (!gpu) return work * amps * cost::kCpuPerGateAmp;
+        if (!gpu) return work * amps * cost::kCpuPerGateAmp / cpu_speedup(threads, qubits, runs);
         return cost::kGpuStartup + cost::kGpuPerCheck + work * (cost::kGpuPerGate + amps * cost::kGpuPerGateAmp);
     }
 
@@ -197,10 +215,11 @@ namespace qcanopy::cli {
                                      ", but only " + format_bytes(*avail) + " is available");
     }
 
-    bool choose_gpu(Device device, bool gpu_present, int qubits, std::size_t gates, std::size_t runs) {
+    bool choose_gpu(Device device, bool gpu_present, int qubits, std::size_t gates, std::size_t runs,
+                    int threads) {
         if (device != Device::Auto) return device == Device::Gpu;
         return gpu_present &&
-               predict_seconds(qubits, gates, runs, true) < predict_seconds(qubits, gates, runs, false);
+               predict_seconds(qubits, gates, runs, true) < predict_seconds(qubits, gates, runs, false, threads);
     }
 
     Circuit load_circuit(const std::string& path) {

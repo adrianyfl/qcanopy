@@ -82,9 +82,10 @@ namespace qcanopy {
     public:
         // tol bounds both the residual 2-norm and the phase difference (both scale-free,
         // since states are normalized). allow_gpu is passed to the Simulator: the GPU is used
-        // if allowed and available (Simulator::gpu_available()). Throws std::invalid_argument
+        // if allowed and available (Simulator::gpu_available()); `threads` too (CPU threads,
+        // 0 = Simulator::default_threads(), 1 = single-threaded). Throws std::invalid_argument
         // if tol <= 0.
-        explicit EquivalenceChecker(double tol = 1e-9, bool allow_gpu = true);
+        explicit EquivalenceChecker(double tol = 1e-9, bool allow_gpu = true, int threads = 0);
 
         // Checks A against B on every state of `stimulus`, stopping at the first failure.
         // Throws std::invalid_argument if a.n != b.n, stimulus.num_qbits != a.n,

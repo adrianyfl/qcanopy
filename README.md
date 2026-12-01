@@ -22,7 +22,9 @@ integer `from_chars` support. Python 3.9+ (standard library only) is optional: `
 uses it to run the [rewriter](rewriting/README.md), and falls back to plain simulation
 without it. CUDA is also optional: if CMake finds a CUDA compiler, the simulator is
 built with a GPU backend (the configure output says `qcanopy: CUDA simulator enabled`
-or `CUDA not found, CPU only`).
+or `CUDA not found, CPU only`). OpenMP is optional too: if CMake finds it, the CPU
+simulator is multithreaded (`qcanopy: OpenMP ... enabled for the CPU simulator`;
+`-DQCANOPY_OPENMP=OFF` builds it single-threaded).
 
 From the repository root:
 
@@ -102,6 +104,7 @@ qcanopy check A B [options]
 | `--seed UINT64` | Seed for the random states (default 759) |
 | `--tol X` | Tolerance on the residual norm and phase (default 1e-9) |
 | `--device DEV` | Simulator backend: `auto` (default; the GPU if one is detected and it is predicted faster), `gpu` (fail if none), or `cpu` |
+| `--threads N` | CPU simulator threads: `auto` (default; `OMP_NUM_THREADS` if set, else one per physical core) or a number; `1` turns multithreading off, for profiling |
 | `--rewrite MODE` | Run the rewriter first: `auto` (default), `on` or `off`. `--no-rewrite` is short for `off` |
 | `--overlap` | Let the rewriter try overlapping rule substitutions (slower, proves more). Implies `--rewrite on` unless `--rewrite` is given |
 | `--json` | Print the result as one JSON object, including the `"method"`, `"device"` and `"rewriter"` used |
@@ -121,7 +124,7 @@ gate counts:
 |---|---|---|
 | Input states | 2 Haar-random states | On every hard non-equivalent case tested, 2 Haar states have a miss chance below 1e-12. Product states cost the same and catch less; basis states miss differences that are only phases |
 | Choi check | When predicted at most 0.05 s, or at most 2× the input states (never above 12 qubits) | Exact, but costs 4× per extra qubit. In practice: up to about 6–7 qubits at 1,000 gates per circuit, on the CPU |
-| Device | Whichever is predicted faster, counting CUDA start-up | Each process pays about 0.15 s to start CUDA and the GPU has a fixed cost per gate, so the CPU wins below about 16–17 qubits. The GPU isn't even looked for (about 0.065 s) when the CPU plan is cheaper than that |
+| Device | Whichever is predicted faster, counting CUDA start-up and CPU threads | Each process pays about 0.15 s to start CUDA and the GPU has a fixed cost per gate, so the CPU wins below about 17 qubits with 8 threads (16 with one). The GPU isn't even looked for (about 0.065 s) when the CPU plan is cheaper than that |
 | Rewriter | When a proof would save at least 2× the rewriter's predicted time | It costs about 0.4 s plus 0.08 s per thousand gates (and up to 6 s more searching on pairs of at most 128 gates); an inconclusive attempt saves nothing, and step 5 still simulates one state. In practice: CPU from about 19 qubits at 1,000 gates per circuit, GPU from about 23; never on circuits of 10^5 gates unless they are very wide |
 | Memory | Checked before any work | 2 input states and a working copy of 2^n × 16 bytes each (12 GiB at 28 qubits). A check that doesn't fit in RAM fails at once; one that doesn't fit on the GPU runs on the CPU (`--device gpu`: fails) |
 | Tolerance | 1e-9 | Rounding noise on equivalent pairs stayed below 1.3e-13 up to 10,000 gates; differences of 1e-8 in a rotation angle are still caught |
@@ -210,6 +213,20 @@ whether the build lacks CUDA support or no device was found. The device used is 
 as `[gpu]` / `[cpu]` in `check`'s result when it simulated, at the end of `sim`'s first
 line, and as `"device"` in both commands' `--json` output.
 
+**CPU threads.** With OpenMP, the CPU simulator uses several threads in one of two ways:
+- *Inside each gate*, for states of 14 qubits or more: the amplitudes are split across
+  threads. The results are bit-identical to one thread. On a Ryzen 7 9700X (8 cores) this
+  is 3.0–3.7× faster up to 21 qubits and 2.0–2.7× above, where memory bandwidth limits it.
+- *One state per thread*, for smaller states when there are several and enough work, for
+  example `--count 16` or `--stimulus all-basis`.
+
+Below 14 qubits with one state, a single thread is used. The default is one thread per
+physical core, not per hardware thread: each gate ends with all threads waiting for the
+slowest, and with every hardware thread busy some always lag (16 threads on the 9700X
+were barely faster than one). `--threads N` overrides it; `--threads 1` gives the
+single-threaded simulator for comparisons. The threads used are shown in `check`'s
+result (`[cpu, 8 threads]`), on `sim`'s first line, and as `"threads"` in `--json`.
+
 ### `qcanopy generate`
 
 ```sh
@@ -290,8 +307,7 @@ const qcanopy::EquivResult r =
 - The rewriter runs as a separate Python process (about 0.4 s plus 0.08 s per thousand
   gates), so `check` only uses it where a proof would save clearly more than that
   (`--rewrite on` forces it).
-- The CPU simulator is single-threaded, and the cost model's constants come from one
-  machine.
+- The cost model's constants, including the CPU thread speed-up, come from one machine.
 - The rewriter runs on Linux and macOS only; on Windows `check` always simulates the
   full circuits.
 

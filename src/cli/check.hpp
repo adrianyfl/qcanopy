@@ -12,8 +12,8 @@
 //        reach a miss chance below 1e-12; product and basis states added nothing.
 //      - Choi: used whenever it is cheap (kChoiFreeSeconds, or kChoiRatio times the states'
 //        cost). It is exact, but costs 4x per extra qubit, so in practice for small circuits.
-//      - Device: whichever is predicted faster, counting CUDA start-up (about 0.15 s), so
-//        the CPU below about 16 qubits. The GPU is not even probed for (about 0.065 s) when
+//      - Device: whichever is predicted faster, counting CUDA start-up (about 0.15 s) and
+//        the CPU's threads (--threads, cpu_speedup), so the CPU below about 16-17 qubits. The GPU is not even probed for (about 0.065 s) when
 //        the CPU plan costs less than the GPU's fixed costs (should_probe_gpu).
 //      - Rewriter: only when a proof would save at least kRewriterRatio times its predicted
 //        cost (predict_rewriter_seconds, which grows with the gate count), since an
@@ -110,6 +110,7 @@ namespace qcanopy::cli {
         double tol = 1e-9;
         RewriteMode rewrite = RewriteMode::Auto;               // run the pair prover first?
         Device device = Device::Auto;                          // simulator backend (--device)
+        int threads = 0;                                       // CPU threads (--threads; 0 = auto)
         RewriterConfig rewriter = default_rewriter_config();   // interpreter, run.py dir, --overlap
         bool json = false;
         bool quiet = false;
@@ -148,6 +149,7 @@ namespace qcanopy::cli {
         std::size_t residual_a = 0, residual_b = 0;    // checked in step 4 (= gates_* unless rewritten)
         std::size_t stimuli = 0;                       // states checked in step 4 (1 for Choi)
         bool used_gpu = false;                         // the simulator ran on the GPU
+        int threads = 1;                               // CPU threads step 4 used (1 on the GPU)
     };
 
     extern const char* const check_help;

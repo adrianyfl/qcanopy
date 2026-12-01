@@ -70,6 +70,10 @@ namespace qcanopy::cli {
     Device parse_device(const std::string& key, const std::string& s);   // "auto" | "gpu" | "cpu"
     const char* device_name(bool gpu);                                   // "gpu" | "cpu"
 
+    // --threads: "auto" -> 0 (Simulator::default_threads()), else an integer >= 1. 1 turns CPU
+    // multithreading off (for profiling); without OpenMP every value means 1.
+    int parse_threads(const std::string& key, const std::string& s);
+
     // The allow_gpu flag for Simulator / EquivalenceChecker. Throws std::runtime_error for
     // Device::Gpu when no GPU can be used, saying whether CUDA support or a device is missing.
     bool allow_gpu(Device device);
@@ -94,11 +98,24 @@ namespace qcanopy::cli {
         inline constexpr double kGpuPerCheck = 3e-3;       // s per call (transfers, synchronization)
         inline constexpr double kGpuStartup = 0.15;        // s once per process (CUDA context)
         inline constexpr double kGpuProbe = 0.065;         // s to ask the driver whether a GPU exists
+        // CPU multithreading (Simulator, OpenMP), measured with `qcanopy sim --threads N` on
+        // the 9700X: inside each gate from Simulator::kParallelMinQubits, each extra thread
+        // adds about kCpuThreadGain until memory bandwidth caps it: 3.0-3.7x at 8 threads while
+        // the state fits the 32 MB L3 (up to kCpuCacheQubits), 2.0-2.7x above.
+        inline constexpr double kCpuThreadGain = 0.6;        // speed-up per extra thread, before the cap
+        inline constexpr double kCpuMaxSpeedup = 3.3;        // cap while the state fits the cache
+        inline constexpr double kCpuMaxSpeedupLarge = 2.5;   // cap above kCpuCacheQubits
+        inline constexpr int kCpuCacheQubits = 21;           // 2^21 x 16 bytes = 32 MiB
     }
 
+    // Predicted speed-up of the CPU simulator with `threads` threads (resolved, >= 1) on
+    // `runs` states of `qubits` qubits.
+    double cpu_speedup(int threads, int qubits, std::size_t runs);
+
     // Predicted seconds to simulate `gates` gates on `runs` input states of `qubits` qubits,
-    // including the GPU's start-up (a process makes one such prediction count).
-    double predict_seconds(int qubits, std::size_t gates, std::size_t runs, bool gpu);
+    // including the GPU's start-up (a process makes one such prediction count). `threads` is
+    // the CPU simulator's resolved thread count (Simulator::resolve_threads).
+    double predict_seconds(int qubits, std::size_t gates, std::size_t runs, bool gpu, int threads = 1);
 
     // Whether probing for a GPU can pay for itself when the best CPU option is predicted to
     // take cpu_seconds: the GPU can never take less than its fixed costs, so below those the
@@ -107,7 +124,8 @@ namespace qcanopy::cli {
 
     // The device for that work: Gpu and Cpu are honoured (allow_gpu() checks Gpu first); Auto
     // picks the GPU iff gpu_present and the model predicts it is faster.
-    bool choose_gpu(Device device, bool gpu_present, int qubits, std::size_t gates, std::size_t runs);
+    bool choose_gpu(Device device, bool gpu_present, int qubits, std::size_t gates, std::size_t runs,
+                    int threads = 1);
 
     // ---- Memory ----
 
