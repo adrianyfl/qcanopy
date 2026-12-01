@@ -27,6 +27,9 @@ namespace {
         "  sim FILE        Simulate a circuit and print its output state\n"
         "  generate ...    Generate labeled equivalent / non-equivalent test-case pairs\n"
         "\n"
+        "Setup:\n"
+        "  calibrate       Measure this machine and tune check's automatic choices to it\n"
+        "\n"
         "Circuit files are OpenQASM 3.0 or 2.0, or JSON IR v1 if their names end in .json.\n"
         "Run 'qcanopy <command> --help' for a command's options; 'qcanopy --version' for the version.\n";
 
@@ -39,6 +42,7 @@ namespace {
         if (name == "rewrite") return rewrite_main;
         if (name == "sim") return sim_main;
         if (name == "generate") return generate_main;
+        if (name == "calibrate") return calibrate_main;
         return nullptr;
     }
 }

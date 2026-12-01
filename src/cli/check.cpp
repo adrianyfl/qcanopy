@@ -39,8 +39,12 @@ namespace qcanopy::cli {
         "  --tol X           Tolerance on the residual norm and phase (default 1e-9).\n"
         "  --device DEV      Simulator backend: auto (default; the GPU if one is detected and it is\n"
         "                    predicted faster), gpu (fail if none), or cpu.\n"
-        "  --threads N       CPU simulator threads: auto (default; OMP_NUM_THREADS, else one per\n"
-        "                    physical core) or a number; 1 turns multithreading off.\n"
+        "  --threads N       CPU simulator threads: auto (default; OMP_NUM_THREADS, else the\n"
+        "                    calibrated count, else one per physical core) or a number; 1 turns\n"
+        "                    multithreading off.\n"
+        "  --profile FILE    Cost model from this calibration profile (default: the one\n"
+        "                    'qcanopy calibrate' saved, if any; see 'qcanopy calibrate --help').\n"
+        "  --no-profile      Use the built-in cost model.\n"
         "  --rewrite MODE    Run the rewriter first: auto (default), on, or off.\n"
         "  --no-rewrite      Same as --rewrite off.\n"
         "  --overlap         Let the rewriter try overlapping rule substitutions (slower); implies\n"
@@ -197,6 +201,7 @@ namespace qcanopy::cli {
                 << ",\"phase_measured\":" << (r.phase_measured ? "true" : "false")
                 << ",\"device\":\"" << device_name(r.used_gpu) << "\""
                 << ",\"threads\":" << r.threads
+                << ",\"cost_model\":\"" << (opts.model_calibrated ? "calibrated" : "built-in") << "\""
                 << ",\"gates\":[" << r.gates_a << "," << r.gates_b << "]"
                 << ",\"residual_gates\":[" << r.residual_a << "," << r.residual_b << "]"
                 << ",\"stimuli\":" << r.stimuli << ",\"stimuli_checked\":" << e.stimuli_checked
@@ -210,9 +215,9 @@ namespace qcanopy::cli {
     } // namespace
 
     CheckOptions parse_check_args(int argc, const char* const* argv) {
-        const Args args(argc, argv, {"--no-rewrite", "--overlap", "--json", "--quiet"},
+        const Args args(argc, argv, {"--no-rewrite", "--overlap", "--json", "--quiet", "--no-profile"},
                         {"--method", "--stimulus", "--count", "--seed", "--tol", "--device", "--rewrite",
-                         "--threads"});
+                         "--threads", "--profile"});
         CheckOptions opts;
         if (args.help()) { opts.help = true; return opts; }
         args.expect_positional(2, 2, "two circuit files");
@@ -224,6 +229,9 @@ namespace qcanopy::cli {
         if (auto v = args.get("--method")) opts.method = parse_method(*v);
         if (auto v = args.get("--device")) opts.device = parse_device("--device", *v);
         if (auto v = args.get("--threads")) opts.threads = parse_threads("--threads", *v);
+        if (auto v = args.get("--profile")) opts.profile = *v;
+        opts.use_profile = !args.has("--no-profile");
+        if (!opts.use_profile && !opts.profile.empty()) throw UsageError("--profile and --no-profile cannot be combined");
         if (auto v = args.get("--stimulus")) opts.stimuli = parse_stimuli(*v);
         if (auto v = args.get("--count")) opts.count = static_cast<std::size_t>(parse_uint("--count", *v));
         if (auto v = args.get("--seed")) opts.seed = parse_uint("--seed", *v);
@@ -269,8 +277,8 @@ namespace qcanopy::cli {
         return stim;
     }
 
-    double predict_rewriter_seconds(std::size_t gates) {
-        return kRewriterStartSeconds + kRewriterPerGate * static_cast<double>(gates) +
+    double predict_rewriter_seconds(const CostModel& m, std::size_t gates) {
+        return m.rewriter_start + m.rewriter_per_gate * static_cast<double>(gates) +
                (gates <= kRewriterSearchGates ? kRewriterSearchSeconds : 0.0);
     }
 
@@ -279,13 +287,13 @@ namespace qcanopy::cli {
         const std::size_t gates = gates_a + gates_b;
         // The options a GPU could take over: the input states always, the Choi check when the
         // plan could pick it.
-        const int threads = Simulator::resolve_threads(opts.threads);
+        const int threads = choose_threads(opts.threads, opts.model);
         const std::size_t runs = stimulus_size(n, opts);
-        double cpu = opts.method == Method::Choi ? 0.0 : predict_seconds(n, gates, runs, false, threads);
+        double cpu = opts.method == Method::Choi ? 0.0 : predict_seconds(opts.model, n, gates, runs, false, threads);
         const bool choi_possible = opts.method == Method::Choi ||
                                    (opts.method == Method::Auto && 2 * n <= kMaxQubits && n <= kAutoChoiMaxQubits);
-        if (choi_possible) cpu = std::max(cpu, predict_seconds(2 * n, gates, 1, false, threads));
-        return gpu_worth_probing(cpu);
+        if (choi_possible) cpu = std::max(cpu, predict_seconds(opts.model, 2 * n, gates, 1, false, threads));
+        return gpu_worth_probing(opts.model, cpu);
     }
 
     CheckPlan plan_check(int n, std::size_t gates_a, std::size_t gates_b, const CheckOptions& opts,
@@ -297,10 +305,11 @@ namespace qcanopy::cli {
                              std::to_string(kMaxQubits));
 
         // Predicted cost of `runs` runs on q qubits on the device that would be used for it.
-        const int threads = Simulator::resolve_threads(opts.threads);
+        const CostModel& m = opts.model;
+        const int threads = choose_threads(opts.threads, m);
         auto best = [&](int q, std::size_t runs, bool& gpu) {
-            gpu = choose_gpu(opts.device, gpu_present, q, gates, runs, threads);
-            return predict_seconds(q, gates, runs, gpu, threads);
+            gpu = choose_gpu(m, opts.device, gpu_present, q, gates, runs, threads);
+            return predict_seconds(m, q, gates, runs, gpu, threads);
         };
 
         CheckPlan plan;
@@ -317,14 +326,14 @@ namespace qcanopy::cli {
         }
         plan.gpu = plan.choi ? choi_gpu : states_gpu;
         plan.seconds = plan.choi ? choi : states;
-        plan.rewriter_seconds = predict_rewriter_seconds(gates);
+        plan.rewriter_seconds = predict_rewriter_seconds(m, gates);
 
         switch (opts.rewrite) {
             case RewriteMode::On: plan.rewrite = true; break;
             case RewriteMode::Off: plan.rewrite = false; break;
             case RewriteMode::Auto: {
                 // A proof replaces step 4 with step 5's single state on the full circuits.
-                const double phase_run = predict_seconds(n, gates, 1, plan.gpu, threads);
+                const double phase_run = predict_seconds(m, n, gates, 1, plan.gpu, threads);
                 plan.rewrite = plan.seconds - phase_run >= kRewriterRatio * plan.rewriter_seconds;
                 break;
             }
@@ -341,10 +350,10 @@ namespace qcanopy::cli {
             plan.host_bytes = 2 * plan.gpu_bytes + circuit_bytes;
             plan.memory_what = "the Choi check (a state of 2^" + std::to_string(2 * n) + " amplitudes and its copy)";
         } else {
-            // Below Simulator::kParallelMinQubits, CPU threads may each simulate a state, each
-            // with its own working copy.
+            // Below the split size, CPU threads may each simulate a state, each with its own
+            // working copy.
             const std::size_t k = stimulus_size(n, opts);
-            const std::size_t copies = !plan.gpu && threads > 1 && n < Simulator::kParallelMinQubits
+            const std::size_t copies = !plan.gpu && threads > 1 && n < m.split_min_qubits
                 ? std::min<std::size_t>(static_cast<std::size_t>(threads), k) : 1;
             plan.gpu_bytes = state_bytes(n);
             plan.host_bytes = (static_cast<std::uint64_t>(k) + copies) * plan.gpu_bytes + circuit_bytes;
@@ -387,7 +396,8 @@ namespace qcanopy::cli {
             }
         }
 
-        const EquivalenceChecker checker(opts.tol, r.plan.gpu, opts.threads);
+        const EquivalenceChecker checker(opts.tol, r.plan.gpu, choose_threads(opts.threads, opts.model),
+                                         opts.model.split_min_qubits);
         r.used_gpu = checker.simulator().uses_gpu();
 
         // Step 3: let the prover shrink the pair to residuals with A ~ B iff res_A ~ res_B.
@@ -442,8 +452,14 @@ namespace qcanopy::cli {
         return r;
     }
 
-    int run_check(const CheckOptions& opts, std::ostream& out, std::ostream& err) {
+    int run_check(const CheckOptions& given, std::ostream& out, std::ostream& err) {
         try {
+            CheckOptions opts = given;
+            const LoadedModel lm = load_cost_model(opts.profile, opts.use_profile);
+            if (!lm.warning.empty() && !opts.quiet) err << "qcanopy check: warning: " << lm.warning << "\n";
+            opts.model = lm.model;
+            opts.model_calibrated = lm.calibrated;
+
             const Circuit a = load_circuit(opts.file_a);
             const Circuit b = load_circuit(opts.file_b);
             if (a.n != b.n) {

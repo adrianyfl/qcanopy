@@ -34,6 +34,9 @@
 //    phase. That run also guards against a wrong proof: if it disagrees, the verdict is
 //    NOT equivalent and rewriter_contradicted is set.
 //
+// The cost model's constants are a CostModel (cost_model.hpp): built in, or measured on this
+// machine by `qcanopy calibrate` and loaded from its profile by run_check().
+//
 // Exit status follows cmp(1): 0 equivalent, 1 not equivalent, 2 usage, parse or I/O error.
 //
 // The logic lives here rather than in main.cpp so tests can call parse_check_args(),
@@ -67,13 +70,12 @@ namespace qcanopy::cli {
     inline constexpr double kChoiRatio = 2.0;
     inline constexpr int kAutoChoiMaxQubits = 12;
 
-    // Rewriter cost, measured with `python run.py pair` on the benchmark pairs (Ryzen 7 9700X):
-    // about 0.4 s to start, plus about 83 us per gate of both circuits for peeling and
-    // inverse cancellation (11.7k gates 1.0 s, 173k 12.9 s, 463k 38.7 s). If at most
-    // kRewriterSearchGates gates are left after that, it also searches for a proof for up to
-    // kRewriterSearchSeconds (run.py --base-seconds), so tiny pairs take up to 6.6 s.
-    inline constexpr double kRewriterStartSeconds = 0.4;
-    inline constexpr double kRewriterPerGate = 8.3e-5;
+    // Rewriter cost: CostModel::rewriter_start + rewriter_per_gate per gate of both circuits
+    // (built in: about 0.4 s and 83 us, measured with `python run.py pair` on the benchmark
+    // pairs: 11.7k gates 1.0 s, 173k 12.9 s, 463k 38.7 s). If at most kRewriterSearchGates
+    // gates are left after peeling, it also searches for a proof for up to
+    // kRewriterSearchSeconds (run.py --base-seconds), so tiny pairs take up to 6.6 s. These two
+    // are the rewriter's own settings, not properties of the machine.
     inline constexpr std::size_t kRewriterSearchGates = 128;
     inline constexpr double kRewriterSearchSeconds = 6.0;
 
@@ -84,7 +86,7 @@ namespace qcanopy::cli {
 
     // Predicted seconds for the rewriter on a pair with `gates` gates in total. The search is
     // counted only when it is certain (gates <= kRewriterSearchGates).
-    double predict_rewriter_seconds(std::size_t gates);
+    double predict_rewriter_seconds(const CostModel& m, std::size_t gates);
 
     enum class Method : uint8_t {
         Auto,     // Choi when cheap (above), otherwise the input states
@@ -111,6 +113,13 @@ namespace qcanopy::cli {
         RewriteMode rewrite = RewriteMode::Auto;               // run the pair prover first?
         Device device = Device::Auto;                          // simulator backend (--device)
         int threads = 0;                                       // CPU threads (--threads; 0 = auto)
+        // Cost model for the automatic choices. run_check() loads it (--profile / --no-profile,
+        // else the default profile if there is one); set it yourself when calling plan_check()
+        // or check_circuits() directly, which use it as given (built-in by default).
+        CostModel model;
+        bool model_calibrated = false;                         // model came from a profile
+        std::string profile;                                   // --profile FILE ("" = default)
+        bool use_profile = true;                               // false: --no-profile
         RewriterConfig rewriter = default_rewriter_config();   // interpreter, run.py dir, --overlap
         bool json = false;
         bool quiet = false;

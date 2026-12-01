@@ -114,8 +114,8 @@ namespace qcanopy {
         return m;
     }
 
-    EquivalenceChecker::EquivalenceChecker(double tol, bool allow_gpu, int threads)
-        : sim_(allow_gpu, threads), tol_(tol) {
+    EquivalenceChecker::EquivalenceChecker(double tol, bool allow_gpu, int threads, int split_min_qubits)
+        : sim_(allow_gpu, threads, split_min_qubits), tol_(tol) {
         if (!(tol > 0.0)) throw std::invalid_argument("EquivalenceChecker: tolerance must be positive");
     }
 

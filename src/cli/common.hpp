@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include "cost_model.hpp"
 #include "qcanopy/ir.hpp"
 
 #include <cstddef>
@@ -80,52 +81,37 @@ namespace qcanopy::cli {
 
     // ---- Simulation cost model (drives the automatic choices of `check` and `sim`) ----
     //
-    // Fitted to the equivalence testbench (profiling/equiv on branch profile/qcanopy, run
-    // Adrian-20261129-025433, experiment E4): single-threaded CPU simulator on a Ryzen 7 9700X,
-    // CUDA simulator on an RTX 4070. Both grow linearly in gates and runs. The CPU also grows
-    // linearly in amplitudes; the GPU has a fixed cost per gate (kernel launch) that dominates
-    // below about 2^16 amplitudes. The fit is within about 30% from 2 to 24 qubits and 100 to
-    // 10,000 gates. The model only ranks options, so other machines shift the crossovers
-    // somewhat but every choice it makes stays correct.
-    //
-    // The two per-process GPU costs were measured with whole `qcanopy check` runs on a 4-qubit
-    // pair (profiling/check on branch profile/qcanopy): 12.5 ms on the CPU, 79 ms when a GPU is
-    // probed for but not used, 236 ms on the GPU.
-    namespace cost {
-        inline constexpr double kCpuPerGateAmp = 1.5e-9;   // s per gate per amplitude
-        inline constexpr double kGpuPerGate = 6e-6;        // s per gate, independent of size
-        inline constexpr double kGpuPerGateAmp = 9e-11;    // s per gate per amplitude
-        inline constexpr double kGpuPerCheck = 3e-3;       // s per call (transfers, synchronization)
-        inline constexpr double kGpuStartup = 0.15;        // s once per process (CUDA context)
-        inline constexpr double kGpuProbe = 0.065;         // s to ask the driver whether a GPU exists
-        // CPU multithreading (Simulator, OpenMP), measured with `qcanopy sim --threads N` on
-        // the 9700X: inside each gate from Simulator::kParallelMinQubits, each extra thread
-        // adds about kCpuThreadGain until memory bandwidth caps it: 3.0-3.7x at 8 threads while
-        // the state fits the 32 MB L3 (up to kCpuCacheQubits), 2.0-2.7x above.
-        inline constexpr double kCpuThreadGain = 0.6;        // speed-up per extra thread, before the cap
-        inline constexpr double kCpuMaxSpeedup = 3.3;        // cap while the state fits the cache
-        inline constexpr double kCpuMaxSpeedupLarge = 2.5;   // cap above kCpuCacheQubits
-        inline constexpr int kCpuCacheQubits = 21;           // 2^21 x 16 bytes = 32 MiB
-    }
+    // The constants are a CostModel (cost_model.hpp): built-in values measured on a Ryzen 7
+    // 9700X + RTX 4070, or a profile from `qcanopy calibrate`. Times grow linearly in gates and
+    // runs; the CPU also linearly in amplitudes (divided by its thread speed-up), and the GPU
+    // has a fixed cost per gate (kernel launch) that dominates below about 2^16 amplitudes,
+    // plus a start-up per process. The model only ranks options: a poor fit makes a choice
+    // slower, never wrong.
 
     // Predicted speed-up of the CPU simulator with `threads` threads (resolved, >= 1) on
-    // `runs` states of `qubits` qubits.
-    double cpu_speedup(int threads, int qubits, std::size_t runs);
+    // `runs` states of `qubits` qubits: inside each gate from m.split_min_qubits, else up to
+    // one state per thread.
+    double cpu_speedup(const CostModel& m, int threads, int qubits, std::size_t runs);
 
     // Predicted seconds to simulate `gates` gates on `runs` input states of `qubits` qubits,
     // including the GPU's start-up (a process makes one such prediction count). `threads` is
-    // the CPU simulator's resolved thread count (Simulator::resolve_threads).
-    double predict_seconds(int qubits, std::size_t gates, std::size_t runs, bool gpu, int threads = 1);
+    // the CPU simulator's resolved thread count (choose_threads).
+    double predict_seconds(const CostModel& m, int qubits, std::size_t gates, std::size_t runs, bool gpu,
+                           int threads = 1);
 
     // Whether probing for a GPU can pay for itself when the best CPU option is predicted to
     // take cpu_seconds: the GPU can never take less than its fixed costs, so below those the
     // probe alone would make the run slower.
-    bool gpu_worth_probing(double cpu_seconds);
+    bool gpu_worth_probing(const CostModel& m, double cpu_seconds);
 
     // The device for that work: Gpu and Cpu are honoured (allow_gpu() checks Gpu first); Auto
     // picks the GPU iff gpu_present and the model predicts it is faster.
-    bool choose_gpu(Device device, bool gpu_present, int qubits, std::size_t gates, std::size_t runs,
-                    int threads = 1);
+    bool choose_gpu(const CostModel& m, Device device, bool gpu_present, int qubits, std::size_t gates,
+                    std::size_t runs, int threads = 1);
+
+    // CPU threads to use, resolved (>= 1): --threads N if given (threads_opt > 0), else
+    // OMP_NUM_THREADS if set, else the profile's count (m.threads), else one per physical core.
+    int choose_threads(int threads_opt, const CostModel& m);
 
     // ---- Memory ----
 

@@ -85,7 +85,8 @@ namespace qcanopy {
         // if allowed and available (Simulator::gpu_available()); `threads` too (CPU threads,
         // 0 = Simulator::default_threads(), 1 = single-threaded). Throws std::invalid_argument
         // if tol <= 0.
-        explicit EquivalenceChecker(double tol = 1e-9, bool allow_gpu = true, int threads = 0);
+        explicit EquivalenceChecker(double tol = 1e-9, bool allow_gpu = true, int threads = 0,
+                                    int split_min_qubits = Simulator::kParallelMinQubits);
 
         // Checks A against B on every state of `stimulus`, stopping at the first failure.
         // Throws std::invalid_argument if a.n != b.n, stimulus.num_qbits != a.n,

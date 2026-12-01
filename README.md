@@ -70,6 +70,7 @@ rewriter. Add `--rewrite on` to see the rewriter at work. Each pair's expected a
 | `qcanopy rewrite classify FILE` | Python boundary classifier on its own |
 | `qcanopy sim FILE` | Simulate a circuit and print its output amplitudes |
 | `qcanopy generate ...` | Generate labeled equivalent / non-equivalent test-case pairs |
+| `qcanopy calibrate` | Measure this machine and tune `check`'s automatic choices to it |
 
 Every command takes `--help`. Circuit files are OpenQASM 3.0 or 2.0 (see
 [`qcanopy parse`](#qcanopy-parse)), or JSON IR v1 if their names end in `.json`. Exit status is 0 on success and 2 on a usage, parse or I/O error;
@@ -104,7 +105,8 @@ qcanopy check A B [options]
 | `--seed UINT64` | Seed for the random states (default 759) |
 | `--tol X` | Tolerance on the residual norm and phase (default 1e-9) |
 | `--device DEV` | Simulator backend: `auto` (default; the GPU if one is detected and it is predicted faster), `gpu` (fail if none), or `cpu` |
-| `--threads N` | CPU simulator threads: `auto` (default; `OMP_NUM_THREADS` if set, else one per physical core) or a number; `1` turns multithreading off, for profiling |
+| `--threads N` | CPU simulator threads: `auto` (default; `OMP_NUM_THREADS` if set, else the calibrated count, else one per physical core) or a number; `1` turns multithreading off, for profiling |
+| `--profile FILE` / `--no-profile` | Cost model from this [calibration](#qcanopy-calibrate) profile, or the built-in one (default: the saved profile if there is one) |
 | `--rewrite MODE` | Run the rewriter first: `auto` (default), `on` or `off`. `--no-rewrite` is short for `off` |
 | `--overlap` | Let the rewriter try overlapping rule substitutions (slower, proves more). Implies `--rewrite on` unless `--rewrite` is given |
 | `--json` | Print the result as one JSON object, including the `"method"`, `"device"` and `"rewriter"` used |
@@ -129,7 +131,9 @@ gate counts:
 | Memory | Checked before any work | 2 input states and a working copy of 2^n × 16 bytes each (12 GiB at 28 qubits). A check that doesn't fit in RAM fails at once; one that doesn't fit on the GPU runs on the CPU (`--device gpu`: fails) |
 | Tolerance | 1e-9 | Rounding noise on equivalent pairs stayed below 1.3e-13 up to 10,000 gates; differences of 1e-8 in a rotation angle are still caught |
 
-The crossovers move on other hardware; every choice still gives a correct answer.
+The crossovers move on other hardware; every choice still gives a correct answer. Run
+[`qcanopy calibrate`](#qcanopy-calibrate) once to measure the constants on your machine;
+`check` then uses them automatically, and `--json` reports `"cost_model":"calibrated"`.
 
 **How sure is the answer?**
 
@@ -227,6 +231,38 @@ were barely faster than one). `--threads N` overrides it; `--threads 1` gives th
 single-threaded simulator for comparisons. The threads used are shown in `check`'s
 result (`[cpu, 8 threads]`), on `sim`'s first line, and as `"threads"` in `--json`.
 
+### `qcanopy calibrate`
+
+```sh
+qcanopy calibrate            # about a minute; --quick for about 15 s
+```
+
+Measures how fast this machine simulates and rewrites, and saves the cost model that
+`check` and `sim` use for their automatic choices. It generates its own circuits and times
+them in-process, so it needs no files:
+
+| Step | What it measures | What it sets |
+|---|---|---|
+| GPU fixed costs | the first GPU probe, then the first GPU run minus a later one | `gpu_probe`, `gpu_startup` |
+| CPU, one thread | seconds per gate per amplitude at 10–24 qubits | `cpu_per_gate_amp` |
+| CPU threads | several thread counts inside and outside the last-level cache; where splitting a gate starts to pay | `threads`, `cpu_max_speedup(_large)`, `cpu_thread_gain`, `split_min_qubits` |
+| GPU | two gate counts per size: cost per gate and per call | `gpu_per_gate`, `gpu_per_gate_amp`, `gpu_per_check` |
+| Rewriter | `run.py pair` on 2k–100k-gate pairs | `rewriter_start`, `rewriter_per_gate` |
+
+It then times a few runs it did not fit on and prints the prediction error, and what the
+model means for `check` (threads, how far the Choi check goes, where the GPU and the
+rewriter start). Options: `--quick`, `--max-qubits N` (default 24, less if memory is
+short), `--no-gpu`, `--no-rewriter`, `--output FILE`, `--dry-run`.
+
+The profile goes to `$QCANOPY_PROFILE` if set, else `%APPDATA%\qcanopy\calibration.json`
+on Windows or `~/.config/qcanopy/calibration.json` (`$XDG_CONFIG_HOME`) elsewhere.
+`check` and `sim` load it from there; `--profile FILE` picks another and `--no-profile`
+ignores it. A profile made on another CPU is ignored with a warning. Run it again after a
+hardware, driver or qcanopy change, with other heavy programs closed (it times wall clock).
+
+It does not change the tolerance, the number of input states, or how much time a proof
+is worth: those are statistical or policy choices, the same on every machine.
+
 ### `qcanopy generate`
 
 ```sh
@@ -307,7 +343,9 @@ const qcanopy::EquivResult r =
 - The rewriter runs as a separate Python process (about 0.4 s plus 0.08 s per thousand
   gates), so `check` only uses it where a proof would save clearly more than that
   (`--rewrite on` forces it).
-- The cost model's constants, including the CPU thread speed-up, come from one machine.
+- The built-in cost model was measured on one machine (Ryzen 7 9700X, RTX 4070);
+  `qcanopy calibrate` replaces it with this machine's. GPU constants are not re-checked
+  when the GPU changes but the CPU stays the same; calibrate again after a GPU change.
 - The rewriter runs on Linux and macOS only; on Windows `check` always simulates the
   full circuits.
 

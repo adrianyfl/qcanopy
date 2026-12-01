@@ -173,8 +173,9 @@ namespace qcanopy {
         return *this;
     }
 
-    Simulator::Simulator(bool allow_gpu, int threads)
-        : use_gpu_(allow_gpu && gpu_available()), threads_(resolve_threads(threads)) {}
+    Simulator::Simulator(bool allow_gpu, int threads, int split_min_qubits)
+        : use_gpu_(allow_gpu && gpu_available()), threads_(resolve_threads(threads)),
+          split_min_qubits_(std::max(1, split_min_qubits)) {}
 
     bool Simulator::built_with_openmp() {
 #ifdef QCANOPY_HAS_OPENMP
@@ -210,13 +211,13 @@ namespace qcanopy {
 
     int Simulator::threads_used(int n, std::size_t gates, std::size_t states) const {
         if (use_gpu_) return 1;
-        if (n >= kParallelMinQubits) return threads_;
+        if (n >= split_min_qubits_) return threads_;
         if (per_state(n, gates, states)) return static_cast<int>(std::min<std::size_t>(threads_, states));
         return 1;
     }
 
     bool Simulator::per_state(int n, std::size_t gates, std::size_t count) const {
-        return !use_gpu_ && threads_ > 1 && count > 1 && n < kParallelMinQubits &&
+        return !use_gpu_ && threads_ > 1 && count > 1 && n < split_min_qubits_ &&
                static_cast<double>(gates) * static_cast<double>(count) * std::ldexp(1.0, n) >= kPerStateMinWork;
     }
 
@@ -241,6 +242,14 @@ namespace qcanopy {
         return gpu_available() ? cuda::free_memory() : 0;
 #else
         return 0;
+#endif
+    }
+
+    std::string Simulator::gpu_name() {
+#ifdef QCANOPY_HAS_CUDA
+        return gpu_available() ? cuda::device_name() : std::string();
+#else
+        return std::string();
 #endif
     }
 
@@ -288,7 +297,7 @@ namespace qcanopy {
         };
 
 #ifdef QCANOPY_HAS_OPENMP
-        if (threads_ > 1 && circuit.n >= kParallelMinQubits) {
+        if (threads_ > 1 && circuit.n >= split_min_qubits_) {
             // One team for the whole circuit: each gate's worksharing loop (apply_*_gate) ends
             // in a barrier, so gates still apply in order. The checkpoint is evaluated by one
             // thread and read by all after the single's barrier, so every thread leaves the

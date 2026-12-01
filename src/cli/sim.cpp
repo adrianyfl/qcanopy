@@ -31,6 +31,9 @@ namespace qcanopy::cli {
             "                 enough to gain from it), gpu (fail if none), or cpu.\n"
             "  --threads N    CPU simulator threads: auto (default) or a number; 1 turns\n"
             "                 multithreading off. Only states of 14+ qubits are split.\n"
+            "  --profile FILE Cost model from this calibration profile (default: the one\n"
+            "                 'qcanopy calibrate' saved, if any).\n"
+            "  --no-profile   Use the built-in cost model.\n"
             "  --json         Print the shown amplitudes as one JSON object.\n"
             "  --help         Show this help.\n"
             "\n"
@@ -63,7 +66,8 @@ namespace qcanopy::cli {
 
     int sim_main(int argc, const char* const* argv) {
         return guarded("sim", [&] {
-            const Args args(argc, argv, {"--all", "--json"}, {"--input", "--top", "--device", "--threads"});
+            const Args args(argc, argv, {"--all", "--json", "--no-profile"},
+                            {"--input", "--top", "--device", "--threads", "--profile"});
             if (args.help()) { std::cout << help; return kExitOk; }
             args.expect_positional(1, 1, "one circuit file");
             if (args.has("--all") && args.has("--top")) throw UsageError("--all and --top cannot be combined");
@@ -72,17 +76,23 @@ namespace qcanopy::cli {
             const std::string spec = args.get("--input").value_or("zero");
             const Device device = parse_device("--device", args.get("--device").value_or("auto"));
             const int threads_opt = parse_threads("--threads", args.get("--threads").value_or("auto"));
-            const int threads = Simulator::resolve_threads(threads_opt);
+            if (args.has("--profile") && args.has("--no-profile"))
+                throw UsageError("--profile and --no-profile cannot be combined");
+            const LoadedModel lm = load_cost_model(args.get("--profile").value_or(""), !args.has("--no-profile"));
+            if (!lm.warning.empty()) std::cerr << "qcanopy sim: warning: " << lm.warning << "\n";
+            const CostModel& model = lm.model;
+            const int threads = choose_threads(threads_opt, model);
 
             const std::string& file = args.positional()[0];
             const Circuit c = load_circuit(file);
             // Probe for a GPU only if it could pay for itself, and fail fast without the memory.
             const bool probe = device == Device::Gpu ||
-                               gpu_worth_probing(predict_seconds(c.n, c.size(), 1, false, threads));
+                               gpu_worth_probing(model, predict_seconds(model, c.n, c.size(), 1, false, threads));
             const bool gpu_present = allow_gpu(device) && probe && Simulator::gpu_available();
             require_memory(state_bytes(c.n) + static_cast<std::uint64_t>(c.size()) * sizeof(Gate),
                            "a state of 2^" + std::to_string(c.n) + " amplitudes");
-            const Simulator simulator(choose_gpu(device, gpu_present, c.n, c.size(), 1, threads), threads_opt);
+            const Simulator simulator(choose_gpu(model, device, gpu_present, c.n, c.size(), 1, threads), threads,
+                                      model.split_min_qubits);
             const StateVector out = simulator.execute(c, input_state(c.n, spec));
             const int used = simulator.threads_used(c.n, c.size(), 1);
             const std::string dev = std::string(device_name(simulator.uses_gpu())) +
@@ -103,6 +113,7 @@ namespace qcanopy::cli {
                           << ",\"gates\":" << c.size() << ",\"input\":" << json_string(spec)
                           << ",\"device\":\"" << device_name(simulator.uses_gpu()) << "\""
                           << ",\"threads\":" << used
+                          << ",\"cost_model\":\"" << (lm.calibrated ? "calibrated" : "built-in") << "\""
                           << ",\"nonzero\":" << nonzero << ",\"amplitudes\":[";
                 for (std::size_t k = 0; k < shown.size(); ++k) {
                     const uint64_t i = shown[k];

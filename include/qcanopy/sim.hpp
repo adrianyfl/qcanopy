@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cmath>
 #include <algorithm>
+#include <string>
 #include "qcanopy/ir.hpp"
 #include "qcanopy/dag.hpp"
 
@@ -77,17 +78,21 @@ namespace qcanopy {
     // The GPU backend is unaffected.
     class Simulator {
     public:
-        // States of at least this many qubits are split across threads inside each gate.
+        // Default for split_min_qubits: states of at least this many qubits are split across
+        // threads inside each gate (measured on a Ryzen 7 9700X; `qcanopy calibrate` measures it
+        // per machine).
         static constexpr int kParallelMinQubits = 14;
 
         // Uses the CUDA backend if allow_gpu and gpu_available(); otherwise the CPU, with
-        // `threads` threads (0 = default_threads(); 1 = single-threaded).
-        explicit Simulator(bool allow_gpu = true, int threads = 0);
+        // `threads` threads (0 = default_threads(); 1 = single-threaded). States of at least
+        // split_min_qubits qubits are split inside each gate; smaller ones may run one per thread.
+        explicit Simulator(bool allow_gpu = true, int threads = 0, int split_min_qubits = kParallelMinQubits);
         bool uses_gpu() const { return use_gpu_; }
         // CPU threads this simulator may use (>= 1; 1 without OpenMP).
         int threads() const { return threads_; }
+        int split_min_qubits() const { return split_min_qubits_; }
         // CPU threads it actually uses for `states` states of n qubits through `gates` gates:
-        // threads() inside each gate from kParallelMinQubits, up to one per state below that
+        // threads() inside each gate from split_min_qubits(), up to one per state below that
         // if the batch is worth it, else 1 (also 1 on the GPU).
         int threads_used(int n, std::size_t gates, std::size_t states) const;
 
@@ -105,6 +110,8 @@ namespace qcanopy {
         static bool gpu_available();
         // Free bytes on the CUDA device (creates the CUDA context); 0 without a GPU.
         static std::size_t gpu_free_memory();
+        // Name of the CUDA device ("" without a GPU).
+        static std::string gpu_name();
 
         // Executes a flattened circuit and returns the final state.
         StateVector execute(const Circuit& circuit) const;
@@ -135,9 +142,10 @@ namespace qcanopy {
     private:
         bool use_gpu_ = false;
         int threads_ = 1;
+        int split_min_qubits_ = kParallelMinQubits;
 
         // Whether a batch of `count` states of n qubits through `gates` gates is run one
-        // state per thread: only below kParallelMinQubits, on the CPU, with enough work.
+        // state per thread: only below split_min_qubits_, on the CPU, with enough work.
         bool per_state(int n, std::size_t gates, std::size_t count) const;
         // Gates applied between cancellation checks inside a single run.
         static constexpr std::size_t kCancelCheckInterval = 64;

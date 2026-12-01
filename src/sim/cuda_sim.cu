@@ -10,6 +10,11 @@ namespace qcanopy::cuda {
         // cudaGetDeviceCount fails (no driver) or reports 0 devices when there's no GPU.
         return cudaGetDeviceCount(&count) == cudaSuccess && count > 0;
     }
+    std::string device_name() {
+        cudaDeviceProp prop{};
+        if (cudaGetDeviceProperties(&prop, 0) != cudaSuccess) return std::string();
+        return prop.name;
+    }
     std::size_t free_memory() {
         size_t free_b = 0, total_b = 0;
         if (cudaMemGetInfo(&free_b, &total_b) != cudaSuccess) return 0;

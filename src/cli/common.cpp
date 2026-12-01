@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -109,26 +110,34 @@ namespace qcanopy::cli {
         return true;
     }
 
-    double cpu_speedup(int threads, int qubits, std::size_t runs) {
+    double cpu_speedup(const CostModel& m, int threads, int qubits, std::size_t runs) {
         if (threads <= 1) return 1.0;
-        if (qubits >= Simulator::kParallelMinQubits)
-            return std::min(qubits <= cost::kCpuCacheQubits ? cost::kCpuMaxSpeedup : cost::kCpuMaxSpeedupLarge,
-                            1.0 + cost::kCpuThreadGain * (threads - 1));
+        if (qubits >= m.split_min_qubits)
+            return std::min(qubits <= m.cpu_cache_qubits ? m.cpu_max_speedup : m.cpu_max_speedup_large,
+                            1.0 + m.cpu_thread_gain * (threads - 1));
         // One state per thread: whole states in parallel, in rounds of `threads`.
         if (runs <= 1) return 1.0;
         const double rounds = std::ceil(static_cast<double>(runs) / threads);
         return static_cast<double>(runs) / rounds;
     }
 
-    double predict_seconds(int qubits, std::size_t gates, std::size_t runs, bool gpu, int threads) {
+    double predict_seconds(const CostModel& m, int qubits, std::size_t gates, std::size_t runs, bool gpu,
+                           int threads) {
         const double amps = std::ldexp(1.0, qubits);
         const double work = static_cast<double>(gates) * static_cast<double>(runs);
-        if (!gpu) return work * amps * cost::kCpuPerGateAmp / cpu_speedup(threads, qubits, runs);
-        return cost::kGpuStartup + cost::kGpuPerCheck + work * (cost::kGpuPerGate + amps * cost::kGpuPerGateAmp);
+        if (!gpu) return work * amps * m.cpu_per_gate_amp / cpu_speedup(m, threads, qubits, runs);
+        return m.gpu_startup + m.gpu_per_check + work * (m.gpu_per_gate + amps * m.gpu_per_gate_amp);
     }
 
-    bool gpu_worth_probing(double cpu_seconds) {
-        return cpu_seconds > cost::kGpuStartup + cost::kGpuPerCheck + cost::kGpuProbe;
+    bool gpu_worth_probing(const CostModel& m, double cpu_seconds) {
+        return cpu_seconds > m.gpu_startup + m.gpu_per_check + m.gpu_probe;
+    }
+
+    int choose_threads(int threads_opt, const CostModel& m) {
+        if (threads_opt > 0) return Simulator::resolve_threads(threads_opt);
+        const char* env = std::getenv("OMP_NUM_THREADS");
+        if ((env && *env) || m.threads <= 0) return Simulator::resolve_threads(0);
+        return Simulator::resolve_threads(m.threads);
     }
 
     std::uint64_t state_bytes(int qubits) { return std::uint64_t{16} << qubits; }
@@ -215,11 +224,11 @@ namespace qcanopy::cli {
                                      ", but only " + format_bytes(*avail) + " is available");
     }
 
-    bool choose_gpu(Device device, bool gpu_present, int qubits, std::size_t gates, std::size_t runs,
-                    int threads) {
+    bool choose_gpu(const CostModel& m, Device device, bool gpu_present, int qubits, std::size_t gates,
+                    std::size_t runs, int threads) {
         if (device != Device::Auto) return device == Device::Gpu;
         return gpu_present &&
-               predict_seconds(qubits, gates, runs, true) < predict_seconds(qubits, gates, runs, false, threads);
+               predict_seconds(m, qubits, gates, runs, true) < predict_seconds(m, qubits, gates, runs, false, threads);
     }
 
     Circuit load_circuit(const std::string& path) {

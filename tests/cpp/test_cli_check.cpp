@@ -7,6 +7,10 @@
 #include <complex>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <random>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -17,6 +21,7 @@ using namespace qcanopy::cli;
 
 namespace {
     int failures = 0;
+    const CostModel kBuiltIn{};
 
 #define CHECK(cond) \
     do { if (!(cond)) { std::printf("%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond); ++failures; } } while (0)
@@ -58,6 +63,10 @@ namespace {
         CHECK(parse({"a", "b"}).threads == 0 && parse({"a", "b", "--threads", "auto"}).threads == 0);
         CHECK(parse({"a", "b", "--threads", "4"}).threads == 4);
         CHECK(rejects({"a", "b", "--threads", "0"}) && rejects({"a", "b", "--threads", "x"}));
+        CHECK(parse({"a", "b"}).use_profile && parse({"a", "b"}).profile.empty());
+        CHECK(parse({"a", "b", "--profile", "p.json"}).profile == "p.json");
+        CHECK(!parse({"a", "b", "--no-profile"}).use_profile);
+        CHECK(rejects({"a", "b", "--profile", "p.json", "--no-profile"}));
         CHECK(parse({"a", "b", "--overlap"}).rewrite == RewriteMode::On);        // --overlap implies on
         CHECK(parse({"a", "b", "--overlap", "--rewrite", "auto"}).rewrite == RewriteMode::Auto);
         CHECK(parse({"a", "b", "--rewrite", "on"}).rewrite == RewriteMode::On);
@@ -286,9 +295,9 @@ namespace {
         CHECK(p.choi && p.gpu_bytes == 256 && p.host_bytes == 512 + 3 * 20 * sizeof(Gate));
 
         // The rewriter's cost: a search on tiny pairs, then linear in gates.
-        CHECK(predict_rewriter_seconds(100) > 6.0);
-        CHECK(predict_rewriter_seconds(2000) > 0.5 && predict_rewriter_seconds(2000) < 0.7);
-        CHECK(std::abs(predict_rewriter_seconds(463176) - 38.7) < 4.0);   // measured 38.7 s
+        CHECK(predict_rewriter_seconds(kBuiltIn, 100) > 6.0);
+        CHECK(predict_rewriter_seconds(kBuiltIn, 2000) > 0.5 && predict_rewriter_seconds(kBuiltIn, 2000) < 0.7);
+        CHECK(std::abs(predict_rewriter_seconds(kBuiltIn, 463176) - 38.7) < 4.0);   // measured 38.7 s
 
         // Probing for a GPU only when it could pay for itself.
         CHECK(!should_probe_gpu(2, 10, 10, o));
@@ -299,7 +308,7 @@ namespace {
         CHECK(should_probe_gpu(2, 10, 10, d));
         d.device = Device::Cpu;
         CHECK(!should_probe_gpu(20, 1000, 1000, d));
-        CHECK(!gpu_worth_probing(0.1) && gpu_worth_probing(1.0));
+        CHECK(!gpu_worth_probing(kBuiltIn, 0.1) && gpu_worth_probing(kBuiltIn, 1.0));
 
         // Options override the model.
         CheckOptions f;
@@ -325,22 +334,22 @@ namespace {
 
         // The cost model itself: CPU linear in amplitudes; GPU has a fixed cost per gate and
         // a start-up per process.
-        CHECK(std::abs(predict_seconds(20, 2000, 1, false) - 3.1) < 0.2);   // measured 3.1 s
-        CHECK(predict_seconds(2, 0, 1, true) >= cost::kGpuStartup);
-        CHECK(predict_seconds(12, 2000, 1, true) > predict_seconds(12, 2000, 1, false));
-        CHECK(predict_seconds(16, 2000, 1, true) < predict_seconds(16, 2000, 1, false));
-        CHECK(choose_gpu(Device::Auto, true, 20, 2000, 1) && !choose_gpu(Device::Auto, false, 20, 2000, 1));
-        CHECK(!choose_gpu(Device::Auto, true, 4, 2000, 1) && choose_gpu(Device::Gpu, true, 4, 2000, 1));
+        CHECK(std::abs(predict_seconds(kBuiltIn, 20, 2000, 1, false) - 3.1) < 0.2);   // measured 3.1 s
+        CHECK(predict_seconds(kBuiltIn, 2, 0, 1, true) >= kBuiltIn.gpu_startup);
+        CHECK(predict_seconds(kBuiltIn, 12, 2000, 1, true) > predict_seconds(kBuiltIn, 12, 2000, 1, false));
+        CHECK(predict_seconds(kBuiltIn, 16, 2000, 1, true) < predict_seconds(kBuiltIn, 16, 2000, 1, false));
+        CHECK(choose_gpu(kBuiltIn, Device::Auto, true, 20, 2000, 1) && !choose_gpu(kBuiltIn, Device::Auto, false, 20, 2000, 1));
+        CHECK(!choose_gpu(kBuiltIn, Device::Auto, true, 4, 2000, 1) && choose_gpu(kBuiltIn, Device::Gpu, true, 4, 2000, 1));
     }
 
     // The plan with CPU threads: the CPU gets faster from Simulator::kParallelMinQubits.
     void test_plan_threads() {
         // The speed-up model (fitted on the 9700X).
-        CHECK(cpu_speedup(1, 20, 2) == 1.0);
-        CHECK(std::abs(cpu_speedup(2, 20, 2) - 1.6) < 1e-12);
-        CHECK(cpu_speedup(8, 20, 2) == cost::kCpuMaxSpeedup && cpu_speedup(8, 24, 2) == cost::kCpuMaxSpeedupLarge);
-        CHECK(cpu_speedup(8, 10, 1) == 1.0 && cpu_speedup(8, 10, 16) == 8.0 && cpu_speedup(8, 10, 12) == 6.0);
-        CHECK(predict_seconds(20, 2000, 1, false, 8) < predict_seconds(20, 2000, 1, false, 1) / 3.0);
+        CHECK(cpu_speedup(kBuiltIn, 1, 20, 2) == 1.0);
+        CHECK(std::abs(cpu_speedup(kBuiltIn, 2, 20, 2) - 1.6) < 1e-12);
+        CHECK(cpu_speedup(kBuiltIn, 8, 20, 2) == kBuiltIn.cpu_max_speedup && cpu_speedup(kBuiltIn, 8, 24, 2) == kBuiltIn.cpu_max_speedup_large);
+        CHECK(cpu_speedup(kBuiltIn, 8, 10, 1) == 1.0 && cpu_speedup(kBuiltIn, 8, 10, 16) == 8.0 && cpu_speedup(kBuiltIn, 8, 10, 12) == 6.0);
+        CHECK(predict_seconds(kBuiltIn, 20, 2000, 1, false, 8) < predict_seconds(kBuiltIn, 20, 2000, 1, false, 1) / 3.0);
 
         if (!Simulator::built_with_openmp()) return;   // --threads 8 resolves to 1
         CheckOptions one{}, eight{};
@@ -356,6 +365,129 @@ namespace {
         const CheckPlan p = plan_check(10, 1000, 1000, eight, false);
         CHECK(p.host_bytes == (16 + 8) * state_bytes(10) + 3 * 2000 * sizeof(Gate));
         CHECK(p.memory_what.find("8 working copies") != std::string::npos);
+    }
+
+    // ---- Calibration profiles and the cost model they carry ----
+
+    std::filesystem::path temp_file(const char* stem) {
+        std::random_device rd;
+        return std::filesystem::temp_directory_path() /
+               (std::string(stem) + "-" + std::to_string(rd()) + std::to_string(rd()) + ".json");
+    }
+
+    void write_file(const std::filesystem::path& p, const std::string& text) {
+        std::ofstream(p, std::ios::binary) << text;
+    }
+
+    void test_profile_io() {
+        Profile p;
+        p.model.cpu_per_gate_amp = 2.25e-9;
+        p.model.threads = 6;
+        p.model.split_min_qubits = 13;
+        p.model.gpu_startup = 0.4;
+        p.model.rewriter_per_gate = 1e-4;
+        p.machine.cpu = "Test CPU \"9000\"";
+        p.machine.logical_cpus = 12;
+        p.machine.gpu = "Test GPU";
+        p.version = "9.9.9";
+        p.quick = true;
+        p.validation.push_back({"CPU, 15 qubits", 0.5, 0.45});
+        std::stringstream io;
+        write_profile(io, p);
+        const Profile q = read_profile(io);
+        CHECK(q.model.cpu_per_gate_amp == 2.25e-9 && q.model.threads == 6 && q.model.split_min_qubits == 13);
+        CHECK(q.model.gpu_startup == 0.4 && q.model.rewriter_per_gate == 1e-4);
+        CHECK(q.model.gpu_per_gate == kBuiltIn.gpu_per_gate);   // untouched fields round-trip too
+        CHECK(q.machine.cpu == p.machine.cpu && q.machine.logical_cpus == 12 && q.machine.gpu == "Test GPU");
+        CHECK(q.version == "9.9.9" && q.quick && q.validation.size() == 1 && q.validation[0].measured == 0.45);
+
+        // Missing model fields keep their built-in values; bad ones are rejected.
+        const std::string minimal = R"({"schema":"qcanopy-calibration/1","machine":{"cpu":"x","logical_cpus":2},
+            "model":{"gpu_probe":0.01}})";
+        std::istringstream in(minimal);
+        const Profile r = read_profile(in);
+        CHECK(r.model.gpu_probe == 0.01 && r.model.cpu_per_gate_amp == kBuiltIn.cpu_per_gate_amp);
+        auto rejected = [](const std::string& text) {
+            std::istringstream bad(text);
+            try { read_profile(bad); } catch (const std::runtime_error&) { return true; }
+            return false;
+        };
+        CHECK(rejected("{not json"));
+        CHECK(rejected(R"({"schema":"other/1","machine":{"cpu":"x","logical_cpus":2},"model":{}})"));
+        CHECK(rejected(R"({"schema":"qcanopy-calibration/1","model":{}})"));   // no machine
+        CHECK(rejected(R"({"schema":"qcanopy-calibration/1","machine":{"cpu":"x","logical_cpus":2},"model":{"cpu_per_gate_amp":-1}})"));
+        CHECK(rejected(R"({"schema":"qcanopy-calibration/1","machine":{"cpu":"x","logical_cpus":2},"model":{"split_min_qubits":0}})"));
+    }
+
+    void test_load_cost_model() {
+        // --no-profile: built in, whatever exists.
+        LoadedModel lm = load_cost_model("", false);
+        CHECK(!lm.calibrated && lm.warning.empty() && lm.model.cpu_per_gate_amp == kBuiltIn.cpu_per_gate_amp);
+
+        // A profile from this machine is used.
+        Profile here;
+        here.machine = this_machine(false);
+        here.model.cpu_per_gate_amp = 3e-9;
+        const auto good = temp_file("qcanopy-test-profile");
+        { std::ofstream f(good, std::ios::binary); write_profile(f, here); }
+        lm = load_cost_model(good.string(), true);
+        CHECK(lm.calibrated && lm.warning.empty() && lm.model.cpu_per_gate_amp == 3e-9 && lm.path == good.string());
+
+        // One from another CPU is ignored with a warning (explicit or not).
+        Profile other = here;
+        other.machine.cpu = "Some Other CPU";
+        const auto foreign = temp_file("qcanopy-test-profile");
+        { std::ofstream f(foreign, std::ios::binary); write_profile(f, other); }
+        lm = load_cost_model(foreign.string(), true);
+        CHECK(!lm.calibrated && lm.warning.find("Some Other CPU") != std::string::npos);
+        CHECK(lm.model.cpu_per_gate_amp == kBuiltIn.cpu_per_gate_amp);
+
+        // An explicit profile that is missing or invalid is an error.
+        bool threw = false;
+        try { load_cost_model((good.string() + ".missing"), true); } catch (const std::runtime_error&) { threw = true; }
+        CHECK(threw);
+        const auto broken = temp_file("qcanopy-test-profile");
+        write_file(broken, "{\"schema\":");
+        threw = false;
+        try { load_cost_model(broken.string(), true); } catch (const std::runtime_error&) { threw = true; }
+        CHECK(threw);
+
+        std::error_code ec;
+        for (const auto& f : {good, foreign, broken}) std::filesystem::remove(f, ec);
+    }
+
+    // The model drives the plan: a calibrated model changes the choices, nothing else does.
+    void test_plan_with_model() {
+        CheckOptions o;
+        o.threads = 1;
+        CHECK(!plan_check(8, 1000, 1000, o, true).gpu);   // built in: CUDA start-up loses at 8 qubits
+        o.model.gpu_startup = 1e-4;                        // a GPU that starts instantly and
+        o.model.gpu_per_check = 1e-5;                      // launches kernels 100x faster
+        o.model.gpu_per_gate = 6e-8;
+        CHECK(plan_check(8, 1000, 1000, o, true).gpu);
+
+        o = CheckOptions{};
+        o.threads = 1;
+        CHECK(plan_check(20, 1000, 1000, o, false).rewrite);
+        o.model.rewriter_per_gate = 1e-2;                  // a rewriter 100x slower than built in
+        CHECK(!plan_check(20, 1000, 1000, o, false).rewrite);
+
+        // Threads: --threads wins, then OMP_NUM_THREADS, then the profile, then the cores.
+        CostModel m;
+        m.threads = 3;
+        CHECK(choose_threads(2, m) == Simulator::resolve_threads(2));
+        if (!std::getenv("OMP_NUM_THREADS")) {
+            CHECK(choose_threads(0, m) == Simulator::resolve_threads(3));
+            CHECK(choose_threads(0, CostModel{}) == Simulator::default_threads());
+        }
+        // The split size comes from the model too.
+        CheckOptions t;
+        t.threads = 8;
+        t.method = Method::States;
+        t.count = 16;
+        t.model.split_min_qubits = 10;   // 10 qubits are split per gate: one working copy
+        if (Simulator::built_with_openmp())
+            CHECK(plan_check(10, 1000, 1000, t, false).memory_what.find("a working copy") != std::string::npos);
     }
 
     void test_no_rewrite() {
@@ -478,6 +610,9 @@ int main() {
     test_default_small_pair();
     test_plan();
     test_plan_threads();
+    test_profile_io();
+    test_load_cost_model();
+    test_plan_with_model();
     test_no_rewrite();
 #if QCANOPY_TEST_HAVE_PYTHON
     test_rewriter_proves();

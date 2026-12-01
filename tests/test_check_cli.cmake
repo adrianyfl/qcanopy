@@ -6,6 +6,11 @@ string(RANDOM LENGTH 12 ALPHABET 0123456789abcdef run_id)
 set(root "${TEST_ROOT}/check-cli-${run_id}")
 file(MAKE_DIRECTORY "${root}")
 
+# Hermetic: never read a calibration profile from the user's configuration directory.
+unset(ENV{QCANOPY_PROFILE})
+set(ENV{XDG_CONFIG_HOME} "${root}/config")
+set(ENV{APPDATA} "${root}/config")
+
 set(header "OPENQASM 3.0;\ninclude \"stdgates.inc\";\nqubit[2] q;\n")
 file(WRITE "${root}/cx.qasm" "${header}cx q[0],q[1];\n")
 file(WRITE "${root}/cx_flipped.qasm" "${header}h q[0];\nh q[1];\ncx q[1],q[0];\nh q[0];\nh q[1];\n")
