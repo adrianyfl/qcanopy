@@ -7,9 +7,20 @@ one compiled, equivalent B and two non-equivalent ones). This script runs them t
 `qcanopy` CLI under several configurations, with the same order and auto-skip rules as the
 QCEC run, so the two can be compared check by check.
 
-    check_profile.py run --datasets DIR [--qcanopy BIN] [--resume RUN_DIR]
+    check_profile.py run --datasets DIR [--configs SET] [--profile FILE] [--qcanopy BIN]
+    check_profile.py run --resume RUN_DIR
     check_profile.py summary RUN_DIR
     check_profile.py compare RUN_DIR QCEC_RESULTS_JSONL [--out FILE]
+
+Configuration sets (--configs; run.json records the one used, so compare reads any run):
+  omp (default)  cpu-1t   --device cpu --threads 1   single-threaded CPU simulator
+                 cpu-omp  --device cpu               OpenMP threads (calibrated count)
+                 gpu      (no device option)         CPU or GPU, whichever the model picks
+                 All three use the calibration profile: --profile FILE, or else `run` first runs
+                 `qcanopy calibrate` in the same container and keeps its profile and log in
+                 the run directory, so the three differ only in threads and device.
+  v1             cpu      --device cpu               (run 20261129-164818: before OpenMP and
+                 default  (no options)                calibration, built-in cost model)
 
 Standard library only. Linux only for `run` (resource limits, oom_score_adj, wait4).
 
@@ -21,13 +32,13 @@ Rules, mirroring profiling/qcec/sweeps/structured.toml:
   - A series (configuration x suite x family x variant) that times out twice at one size
     skips that size's remaining pairs and every larger size.
   - Out of memory at q qubits skips every larger size of that series.
-  - A check whose single state vector (16 * 2^n bytes) exceeds the container's memory is
-    recorded as out of memory without running it (outcome out_of_memory, "predicted": true):
-    from 30 qubits on this machine. qcanopy has no up-front memory check, so it would run the
-    rewriter first and fail only after minutes.
-  - The `cpu` configuration gets an 11 GB address-space cap per check, like QCEC. The GPU
-    configurations cannot (the CUDA driver reserves a large address space), so they rely on
-    the container's memory limit; the runner protects itself from the OOM killer.
+  - Configurations with --device cpu get an 11 GB address-space cap per check, like QCEC.
+    The others cannot (the CUDA driver reserves a large address space), so they rely on the
+    container's memory limit; the runner protects itself from the OOM killer.
+  - qcanopy checks memory before any work and fails in milliseconds ("not enough memory"),
+    recorded as out of memory. (Set v1 predated that check: there, checks whose single state
+    vector exceeded the container's memory were recorded as out of memory without running,
+    "predicted": true.)
 
 Timing: wall_s is the whole `qcanopy check` process: start-up, parsing both files, the
 plan, CUDA initialisation when the GPU is used, the Python rewriter when it runs, and the
@@ -56,11 +67,22 @@ from typing import Any
 
 REPO = Path(__file__).resolve().parents[2]
 
-# name -> extra `qcanopy check` arguments
-CONFIGS: dict[str, list[str]] = {
-    "cpu": ["--device", "cpu"],
-    "default": [],
+# Configuration sets: name -> {args (extra `qcanopy check` arguments; "{profile}" is replaced
+# by the calibration profile), label}. A run uses one set; run.json records it.
+CONFIG_SETS: dict[str, dict[str, dict[str, Any]]] = {
+    "omp": {
+        "cpu-1t": {"args": ["--device", "cpu", "--threads", "1", "--profile", "{profile}"],
+                   "label": "qcanopy CPU 1 thread"},
+        "cpu-omp": {"args": ["--device", "cpu", "--profile", "{profile}"], "label": "qcanopy CPU OpenMP"},
+        "gpu": {"args": ["--profile", "{profile}"], "label": "qcanopy CPU+GPU"},
+    },
+    "v1": {
+        "cpu": {"args": ["--device", "cpu"], "label": "qcanopy CPU"},
+        "default": {"args": [], "label": "qcanopy default"},
+    },
 }
+# The configurations of the run being processed (set by cmd_run / load_configs).
+CONFIGS: dict[str, dict[str, Any]] = CONFIG_SETS["omp"]
 TIMEOUT_S = 300.0
 SKIP_AFTER_TIMEOUTS = 2
 CPU_MEMORY_LIMIT_GB = 11.0
@@ -158,7 +180,7 @@ def run_qcanopy(binary: str, a: Path, b: Path, extra: list[str], timeout: float,
     msg = last_line(stderr)
     if "more than 32 qubits" in msg:
         rec.update(status="unsupported", error=msg)
-    elif "out of memory" in msg.lower() or "bad_alloc" in msg:
+    elif "out of memory" in msg.lower() or "not enough memory" in msg.lower() or "bad_alloc" in msg:
         rec.update(status="oom", error=msg)
     else:
         rec.update(status="error", error=msg)
@@ -221,12 +243,42 @@ def container_memory_bytes(default_gib: float = 14.0) -> int:
         return int(default_gib * (1 << 30))
 
 
+def memory_cap(name: str) -> float | None:
+    """The address-space cap for a configuration: only CPU-only ones (CUDA needs a large one)."""
+    args = CONFIGS[name]["args"]
+    cpu_only = any(a == "--device" and i + 1 < len(args) and args[i + 1] == "cpu" for i, a in enumerate(args))
+    return CPU_MEMORY_LIMIT_GB if cpu_only else None
+
+
+def load_configs(meta: dict) -> dict[str, dict[str, Any]]:
+    """The configurations a run used (run.json). Old runs stored name -> args."""
+    configs = meta.get("configs") or CONFIG_SETS["v1"]
+    out = {}
+    for name, c in configs.items():
+        if isinstance(c, list):
+            c = {"args": c, "label": CONFIG_SETS["v1"].get(name, {}).get("label", name)}
+        out[name] = c
+    return out
+
+
+def calibrate(binary: str, run_dir: Path) -> Path:
+    """Run `qcanopy calibrate` here (same container as the checks); keep profile and log."""
+    profile = run_dir / "calibration.json"
+    print("[check-profile] calibrating (qcanopy calibrate, about a minute)", flush=True)
+    r = subprocess.run([binary, "calibrate", "--output", str(profile)], capture_output=True, text=True)
+    (run_dir / "calibrate.log").write_text(r.stdout + r.stderr)
+    if r.returncode != 0:
+        sys.exit(f"qcanopy calibrate failed:\n{r.stdout}{r.stderr}")
+    print(r.stdout, end="", flush=True)
+    return profile
+
+
 def measure_overhead(binary: str, tiny: Path, reps: int = 7) -> dict[str, float]:
     out = {}
-    for name, extra in CONFIGS.items():
+    for name, c in CONFIGS.items():
         ts = []
         for _ in range(reps):
-            r = run_qcanopy(binary, tiny, tiny, extra, 60, CPU_MEMORY_LIMIT_GB if name == "cpu" else None)
+            r = run_qcanopy(binary, tiny, tiny, c["args"], 60, memory_cap(name))
             if r["status"] == "ok":
                 ts.append(r["wall_s"])
         out[name] = statistics.median(ts) if ts else None
@@ -234,18 +286,32 @@ def measure_overhead(binary: str, tiny: Path, reps: int = 7) -> dict[str, float]
 
 
 def cmd_run(args: argparse.Namespace) -> None:
+    global CONFIGS
     binary = str(Path(args.qcanopy).resolve())
     if args.resume:
         run_dir = Path(args.resume)
         meta = json.loads((run_dir / "run.json").read_text())
         root = Path(meta["datasets"])
+        CONFIGS = load_configs(meta)
     else:
         root = Path(args.datasets).resolve()
         stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
         run_dir = Path(args.out) / f"{stamp}-structured"
         run_dir.mkdir(parents=True)
+        configs = json.loads(json.dumps(CONFIG_SETS[args.configs]))
+        profile = None
+        if any("{profile}" in c["args"] for c in configs.values()):
+            if args.profile:
+                profile = run_dir / "calibration.json"
+                profile.write_bytes(Path(args.profile).read_bytes())
+            else:
+                profile = calibrate(binary, run_dir)
+            for c in configs.values():
+                c["args"] = [str(profile) if a == "{profile}" else a for a in c["args"]]
+        CONFIGS = configs
         meta = {"started": dt.datetime.now().isoformat(timespec="seconds"), "datasets": str(root),
-                "qcanopy": binary, "configs": CONFIGS, "timeout_s": TIMEOUT_S,
+                "qcanopy": binary, "config_set": args.configs, "configs": CONFIGS,
+                "profile": str(profile) if profile else None, "timeout_s": TIMEOUT_S,
                 "skip_after_timeouts": SKIP_AFTER_TIMEOUTS, "cpu_memory_limit_gb": CPU_MEMORY_LIMIT_GB,
                 "host": host_info(), "git": git_info()}
     try:  # keep the runner alive if a check exhausts the container's memory
@@ -261,8 +327,8 @@ def cmd_run(args: argparse.Namespace) -> None:
         datasets = [d for d in datasets if d[1].get("qubits", 0) <= max_q]
     tiny = datasets[0][3] / datasets[0][2][0]["files"]["a"]
     # Warm-up (file cache, GPU driver), then the fixed per-process overhead.
-    for name, extra in CONFIGS.items():
-        run_qcanopy(binary, tiny, tiny, extra, 60, None)
+    for c in CONFIGS.values():
+        run_qcanopy(binary, tiny, tiny, c["args"], 60, None)
     if "overhead_s" not in meta:
         meta["overhead_s"] = measure_overhead(binary, tiny)
         meta["overhead_case"] = str(tiny.relative_to(root))
@@ -300,12 +366,6 @@ def cmd_run(args: argparse.Namespace) -> None:
         if r["key"] in by_key:
             note(by_key[r["key"]], r)
 
-    # A check whose single state vector cannot fit in memory (container limit; the GPU has
-    # less) is certain to run out of memory; qcanopy would only find out after the rewriter,
-    # taking up to the full timeout. Record those as predicted out-of-memory instead.
-    memory_limit = container_memory_bytes()
-    meta["predicted_oom_above_bytes"] = memory_limit
-    (run_dir / "run.json").write_text(json.dumps(meta, indent=2))
     pending = [t for t in tasks if t["key"] not in done]
     print(f"[check-profile] {len(tasks)} checks, {len(done)} already done", flush=True)
     t_start = time.perf_counter()
@@ -313,21 +373,16 @@ def cmd_run(args: argparse.Namespace) -> None:
         for i, task in enumerate(pending, 1):
             cfg, case, name = task["cfg"], task["case"], task["config"]
             g, q = series_key(cfg, name), cfg["qubits"]
-            need = 16 * 2 ** q   # bytes for one state vector of q qubits
             if q > 32:   # qcanopy's IR limit: rejected while parsing, in milliseconds
                 res = run_qcanopy(binary, task["dir"] / case["files"]["a"], task["dir"] / case["files"]["b"],
-                                  CONFIGS[name], TIMEOUT_S, None)
-            elif need > memory_limit:
-                res = {"status": "oom", "predicted": True,
-                       "error": f"predicted, not run: one {q}-qubit state needs {need / (1 << 30):.0f} GiB, more "
-                                f"than the {memory_limit / (1 << 30):.0f} GiB available"}
+                                  CONFIGS[name]["args"], TIMEOUT_S, None)
             elif q >= skip_from.get(g, 1 << 30):
                 res = {"status": "skipped", "error": f"timed out twice at {skip_from[g]} qubits"}
             elif q > oom_at.get(g, 1 << 30):
                 res = {"status": "skipped", "error": f"out of memory at {oom_at[g]} qubits"}
             else:
                 res = run_qcanopy(binary, task["dir"] / case["files"]["a"], task["dir"] / case["files"]["b"],
-                                  CONFIGS[name], TIMEOUT_S, CPU_MEMORY_LIMIT_GB if name == "cpu" else None)
+                                  CONFIGS[name]["args"], TIMEOUT_S, memory_cap(name))
             rec = {"key": task["key"], "dataset": task["dataset"], "case_id": case["case_id"], "config": name,
                    "qubits": q, "gates": cfg.get("gates"), **{k: cfg[k] for k in ("suite", "family", "variant", "size")
                                                                if k in cfg},
@@ -344,7 +399,7 @@ def cmd_run(args: argparse.Namespace) -> None:
                 el = time.perf_counter() - t_start
                 print(f"[{i}/{len(pending)} {el / 60:5.1f}m] {task['key']:<60} {rec['outcome']:<13} "
                       f"{rec.get('wall_s', 0):8.3f}s {r.get('method', '')} {r.get('device', '')} "
-                      f"{r.get('rewriter', '')} {rec.get('error', '')}", flush=True)
+                      f"{r.get('threads', '')}t {r.get('rewriter', '')} {rec.get('error', '')}", flush=True)
     meta["finished"] = dt.datetime.now().isoformat(timespec="seconds")
     (run_dir / "run.json").write_text(json.dumps(meta, indent=2))
     print(f"[check-profile] done: {results_path}", flush=True)
@@ -361,7 +416,8 @@ def load(run_dir: Path) -> list[dict]:
 
 def summary(run_dir: Path) -> None:
     recs = load(run_dir)
-    for name in CONFIGS:
+    configs = load_configs(json.loads((Path(run_dir) / "run.json").read_text()))
+    for name in configs:
         rs = [r for r in recs if r["config"] == name]
         c = collections.Counter(r["outcome"] for r in rs)
         proofs = sum(1 for r in rs if r["outcome"] == "correct" and r["proof"])
@@ -434,8 +490,9 @@ def compare(run_dir: Path, qcec_path: Path, out_path: Path | None) -> str:
     info: dict[tuple, dict] = {}
     for strat, label in (("default", "QCEC default"), ("no_zx", "QCEC no-ZX")):
         systems[label] = {(r["dataset"], r["case_id"]): unify_qcec(r) for r in qc if r["strategy"] == strat}
-    for name, label in (("cpu", "qcanopy CPU"), ("default", "qcanopy default")):
-        systems[label] = {(r["dataset"], r["case_id"]): unify_qcanopy(r) for r in cp if r["config"] == name}
+    configs = load_configs(json.loads((Path(run_dir) / "run.json").read_text()))
+    for name, c in configs.items():
+        systems[c["label"]] = {(r["dataset"], r["case_id"]): unify_qcanopy(r) for r in cp if r["config"] == name}
     for r in qc + cp:
         info.setdefault((r["dataset"], r["case_id"]), r)
     names = list(systems)
@@ -481,13 +538,32 @@ def compare(run_dir: Path, qcec_path: Path, out_path: Path | None) -> str:
               f"{gmean(sp):.2f}x | {fmt_s(statistics.median(systems[a][k][1] for k in both))} | "
               f"{fmt_s(statistics.median(systems[b][k][1] for k in both))} |")
     w("")
-    a_cpu, a_def = names[2], names[3]
-    both = [k for k in pairs if systems[a_cpu].get(k, ("",))[0] in DECIDED and systems[a_def].get(k, ("",))[0] in DECIDED]
-    sp = [systems[a_cpu][k][1] / systems[a_def][k][1] for k in both if systems[a_def][k][1]]
-    if sp:
-        w(f"qcanopy default vs qcanopy CPU on {len(sp)} pairs both decided: default faster on "
-          f"{sum(1 for s in sp if s > 1)}, median speed-up {statistics.median(sp):.2f}x, "
-          f"geometric mean {gmean(sp):.2f}x.\n")
+    # qcanopy configurations against each other (later configurations vs earlier ones).
+    ours = names[2:]
+    if len(ours) > 1:
+        w("## qcanopy configurations, head to head\n")
+        w("On the pairs both configurations decided correctly. Speed-up = time of the second / time "
+          "of the first (> 1: the first is faster). \"from 1 s\": only pairs where the second took at "
+          "least 1 s, where threads and the GPU have work to speed up.\n")
+        w("| configuration | vs | pairs | faster on | median speed-up | geometric mean | "
+          "from 1 s: pairs | from 1 s: geometric mean |")
+        w("|---|---|---:|---:|---:|---:|---:|---:|")
+        for j in range(1, len(ours)):
+            for i in range(j):
+                a, b = ours[j], ours[i]
+                both = [k for k in pairs if systems[a].get(k, ("",))[0] in DECIDED
+                        and systems[b].get(k, ("",))[0] in DECIDED and systems[a][k][1] and systems[b][k][1]]
+                if not both:
+                    continue
+                sp = [systems[b][k][1] / systems[a][k][1] for k in both]
+                big = [systems[b][k][1] / systems[a][k][1] for k in both if systems[b][k][1] >= 1.0]
+                faster = sum(1 for s in sp if s > 1)
+                w(f"| {a} | {b} | {len(sp)} | {faster} ({100 * faster / len(sp):.0f}%) | "
+                  f"{statistics.median(sp):.2f}x | {gmean(sp):.2f}x | {len(big)} | "
+                  f"{gmean(big):.2f}x |" if big else
+                  f"| {a} | {b} | {len(sp)} | {faster} ({100 * faster / len(sp):.0f}%) | "
+                  f"{statistics.median(sp):.2f}x | {gmean(sp):.2f}x | 0 | – |")
+        w("")
 
     # 3. by qubit range
     w("## Median time by size\n")
@@ -550,7 +626,8 @@ def plot(run_dir: Path, qcec_path: Path, out_dir: Path) -> list[Path]:
           (json.loads(l) for l in Path(qcec_path).read_text().splitlines() if l.strip()) if r["strategy"] == "default"}
     cp = load(run_dir)
     paths = []
-    for name, label in (("cpu", "qcanopy CPU"), ("default", "qcanopy default")):
+    configs = load_configs(json.loads((Path(run_dir) / "run.json").read_text()))
+    for name, label in ((n, c["label"]) for n, c in configs.items()):
         xs, ys, cs = [], [], []
         for r in cp:
             if r["config"] != name:
@@ -593,6 +670,8 @@ def main() -> None:
     r.add_argument("--out", default=str(REPO / "generated/check-profile"))
     r.add_argument("--resume", help="continue an interrupted run directory")
     r.add_argument("--max-qubits", type=int, help="only datasets with at most this many qubits (smoke test)")
+    r.add_argument("--configs", choices=sorted(CONFIG_SETS), default="omp", help="configuration set (default omp)")
+    r.add_argument("--profile", help="calibration profile to use (default: run qcanopy calibrate first)")
     s = sub.add_parser("summary")
     s.add_argument("run_dir")
     c = sub.add_parser("compare")

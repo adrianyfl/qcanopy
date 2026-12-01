@@ -1,0 +1,22 @@
+qcanopy calibrate: AMD Ryzen 7 9700X 8-Core Processor, 16 hardware threads, states up to 24 qubits
+GPU: NVIDIA GeForce RTX 4070, probe 63.1 ms, start-up 196 ms
+CPU, 1 thread: 10q 1.32 ns 12q 1.26 ns 14q 1.30 ns 16q 1.23 ns 18q 1.21 ns 20q 1.06 ns 22q 1.71 ns 24q 1.86 ns per gate per amplitude -> 1.26 ns
+CPU threads: 2: 1.88x 1.84x, 4: 2.97x 2.23x, 8: 3.43x 2.33x, 12: 4.75x 2.32x, 16: 0.89x 2.40x (speed-up at 16 / 24 qubits)
+  split each gate from: 10q 2.54x 11q 3.26x 12q 3.41x 13q 4.39x 14q 4.42x 15q 4.71x 16q 4.90x -> 10 qubits
+  -> 12 threads by default, 4.7x up to 21 qubits, 2.3x above
+GPU: 10q 4.5 us/gate 14q 4.8 us/gate 18q 16.3 us/gate 20q 58.5 us/gate 22q 249 us/gate 24q 1.0 ms/gate
+  -> 4.1 us per gate + 54.1 ps per gate per amplitude, 3.4 ms per call
+Rewriter: 2000 gates 530 ms 20000 gates 1.89 s 100000 gates 9.10 s
+  -> 357 ms to start + 82.4 ms per 1,000 gates
+Check against new runs:
+  CPU, 15 qubits, 8529 gates, 12 threads: predicted 74.0 ms, measured 71.1 ms (+4%)
+  CPU, 19 qubits, 567 gates, 12 threads: predicted 78.8 ms, measured 70.2 ms (+12%)
+  GPU, 17 qubits, 3001 gates: predicted 37.1 ms, measured 31.7 ms (+17%)
+  GPU, 21 qubits, 3001 gates: predicted 356 ms, measured 353 ms (+1%)
+What this means for check on two 1,000-gate circuits:
+  CPU threads: 12
+  Choi check: up to 8 qubits
+  GPU: from 18 qubits
+  Rewriter: from 21 qubits on the CPU, 24 on the GPU
+Done in 46.8 s.
+Saved to /work/generated/check-profile/20261201-160330-structured/calibration.json; check and sim use it from now on (--no-profile to ignore it).
