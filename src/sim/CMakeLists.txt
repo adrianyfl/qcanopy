@@ -6,6 +6,20 @@ target_compile_features(qcanopy_sim PUBLIC cxx_std_17)
 target_link_libraries(qcanopy_sim PUBLIC qcanopy::ir)
 target_link_libraries(qcanopy_sim PRIVATE qcanopy_warnings)
 
+# Multithreaded CPU simulator. Without OpenMP the simulator is single-threaded and
+# Simulator::built_with_openmp() is false; --threads is then accepted but has no effect.
+option(QCANOPY_OPENMP "Multithread the CPU simulator with OpenMP" ON)
+if(QCANOPY_OPENMP)
+  find_package(OpenMP COMPONENTS CXX)
+  if(OpenMP_CXX_FOUND)
+    target_link_libraries(qcanopy_sim PRIVATE OpenMP::OpenMP_CXX)
+    target_compile_definitions(qcanopy_sim PRIVATE QCANOPY_HAS_OPENMP)
+    message(STATUS "qcanopy: OpenMP ${OpenMP_CXX_VERSION} enabled for the CPU simulator")
+  else()
+    message(STATUS "qcanopy: OpenMP not found, single-threaded CPU simulator")
+  endif()
+endif()
+
 include(CheckLanguage)
 check_language(CUDA)
 if(CMAKE_CUDA_COMPILER)

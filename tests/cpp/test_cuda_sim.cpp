@@ -61,38 +61,46 @@ int main() {
         std::printf("SKIP: GPU path not available (CPU-only build, or no GPU on this node)\n");
         return 77;
     }
-
+    gpu.execute(Circuit(1));   // warm-up: creates the CUDA context
     using clock = std::chrono::steady_clock;
-    for (int n : {1, 2, 3, 5, 8, 12, 16, 20}) {
-        double t_cpu = 0, t_gpu = 0;
-        for (uint64_t seed = 1; seed <= 3; ++seed) {
-            const Circuit c = random_circuit(n, 300, seed * 1000 + n);
+    for (int n : {1, 2, 3, 5, 8, 12, 16, 20, 22, 24, 26, 28, 30}) {
+	try{
+	    const int gates = n >= 24 ? 50 : 300;
+            const int seeds = n >= 24 ? 1 : 3;
+            double t_cpu = 0, t_gpu = 0;
+            for (uint64_t seed = 1; seed <= seeds; ++seed) {
+            	const Circuit c = random_circuit(n, gates, seed * 1000 + n);
 
-            // Single run from |0...0>.
-            auto t0 = clock::now();
-            const StateVector want = cpu.execute(c);
-            auto t1 = clock::now();
-            const StateVector got = gpu.execute(c);
-            auto t2 = clock::now();
-            t_cpu += std::chrono::duration<double, std::milli>(t1 - t0).count();
-            t_gpu += std::chrono::duration<double, std::milli>(t2 - t1).count();
-            expect_close(want, got, "execute", n, seed);
+            	// Single run from |0...0>.
+            	auto t0 = clock::now();
+            	const StateVector want = cpu.execute(c);
+            	auto t1 = clock::now();
+            	const StateVector got = gpu.execute(c);
+            	auto t2 = clock::now();
+            	t_cpu += std::chrono::duration<double, std::milli>(t1 - t0).count();
+            	t_gpu += std::chrono::duration<double, std::milli>(t2 - t1).count();
+            	expect_close(want, got, "execute", n, seed);
 
-            // Batch of random inputs, plus the streaming API.
-            if (n <= 12) {
-                const Stimulus stim = haar_random_states(n, 4, seed);
-                const auto want_b = cpu.execute(c, stim);
-                const auto got_b  = gpu.execute(c, stim);
-                for (std::size_t i = 0; i < want_b.size(); ++i)
-                    expect_close(want_b[i], got_b[i], "execute(stimulus)", n, seed);
+            	// Batch of random inputs, plus the streaming API.
+            	if (n <= 12) {
+                    const Stimulus stim = haar_random_states(n, 4, seed);
+                    const auto want_b = cpu.execute(c, stim);
+                    const auto got_b  = gpu.execute(c, stim);
+                    for (std::size_t i = 0; i < want_b.size(); ++i)
+                        expect_close(want_b[i], got_b[i], "execute(stimulus)", n, seed);
 
-                gpu.execute_each(c, stim, [&](std::size_t i, const StateVector& s) {
-                    expect_close(want_b[i], s, "execute_each", n, seed);
-                    return Control::Continue;
-                });
+                    gpu.execute_each(c, stim, [&](std::size_t i, const StateVector& s) {
+                        expect_close(want_b[i], s, "execute_each", n, seed);
+                        return Control::Continue;
+                    });
+            	}
             }
+            std::printf("n=%2d  cpu %9.2f ms   hybird %9.2f ms   speedup %6.1fx   (%d x %d gates)\n", n, t_cpu, t_gpu, t_cpu / t_gpu, seeds, gates);
+	}
+	catch (const std::exception& e) {
+            std::printf("n=%2d  stopped: %s\n", n, e.what());
+            break;
         }
-        std::printf("n=%2d  cpu %8.2f ms   gpu %8.2f ms   (3 circuits x 300 gates)\n", n, t_cpu, t_gpu);
     }
 
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }

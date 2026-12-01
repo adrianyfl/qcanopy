@@ -22,7 +22,9 @@ integer `from_chars` support. Python 3.9+ (standard library only) is optional: `
 uses it to run the [rewriter](rewriting/README.md), and falls back to plain simulation
 without it. CUDA is also optional: if CMake finds a CUDA compiler, the simulator is
 built with a GPU backend (the configure output says `qcanopy: CUDA simulator enabled`
-or `CUDA not found, CPU only`).
+or `CUDA not found, CPU only`). OpenMP is optional too: if CMake finds it, the CPU
+simulator is multithreaded (`qcanopy: OpenMP ... enabled for the CPU simulator`;
+`-DQCANOPY_OPENMP=OFF` builds it single-threaded).
 
 From the repository root:
 
@@ -68,6 +70,7 @@ rewriter. Add `--rewrite on` to see the rewriter at work. Each pair's expected a
 | `qcanopy rewrite classify FILE` | Python boundary classifier on its own |
 | `qcanopy sim FILE` | Simulate a circuit and print its output amplitudes |
 | `qcanopy generate ...` | Generate labeled equivalent / non-equivalent test-case pairs |
+| `qcanopy calibrate` | Measure this machine and tune `check`'s automatic choices to it |
 
 Every command takes `--help`. Circuit files are OpenQASM 3.0 or 2.0 (see
 [`qcanopy parse`](#qcanopy-parse)), or JSON IR v1 if their names end in `.json`. Exit status is 0 on success and 2 on a usage, parse or I/O error;
@@ -102,6 +105,8 @@ qcanopy check A B [options]
 | `--seed UINT64` | Seed for the random states (default 759) |
 | `--tol X` | Tolerance on the residual norm and phase (default 1e-9) |
 | `--device DEV` | Simulator backend: `auto` (default; the GPU if one is detected and it is predicted faster), `gpu` (fail if none), or `cpu` |
+| `--threads N` | CPU simulator threads: `auto` (default; `OMP_NUM_THREADS` if set, else the calibrated count, else one per physical core) or a number; `1` turns multithreading off, for profiling |
+| `--profile FILE` / `--no-profile` | Cost model from this [calibration](#qcanopy-calibrate) profile, or the built-in one (default: the saved profile if there is one) |
 | `--rewrite MODE` | Run the rewriter first: `auto` (default), `on` or `off`. `--no-rewrite` is short for `off` |
 | `--overlap` | Let the rewriter try overlapping rule substitutions (slower, proves more). Implies `--rewrite on` unless `--rewrite` is given |
 | `--json` | Print the result as one JSON object, including the `"method"`, `"device"` and `"rewriter"` used |
@@ -111,19 +116,24 @@ qcanopy check A B [options]
 
 <a id="how-check-chooses"></a>**How `check` chooses.** The defaults come from the
 equivalence testbench (`profiling/equiv` on branch `profile/qcanopy`; run
-`Adrian-20261129-025433`, Ryzen 7 9700X and RTX 4070). A cost model fitted to its
-timings (`cost::` in [`src/cli/common.hpp`](src/cli/common.hpp)) predicts each option's
-time from the qubit and gate counts:
+`Adrian-20261129-025433`, Ryzen 7 9700X and RTX 4070) and a run on 1,134 benchmark pairs
+(`profiling/check`, same branch). A cost model fitted to their timings (`cost::` in
+[`src/cli/common.hpp`](src/cli/common.hpp), rewriter constants in
+[`src/cli/check.hpp`](src/cli/check.hpp)) predicts each option's time from the qubit and
+gate counts:
 
 | Choice | Rule | Why |
 |---|---|---|
 | Input states | 2 Haar-random states | On every hard non-equivalent case tested, 2 Haar states have a miss chance below 1e-12. Product states cost the same and catch less; basis states miss differences that are only phases |
-| Choi check | When predicted at most 0.05 s, or at most 2× the input states (never above 12 qubits) | Exact, but costs 4× per extra qubit. In practice: up to about 8 qubits with a GPU, about 4–6 on the CPU |
-| Device | Whichever is predicted faster | The GPU has a fixed cost per gate, so the CPU wins below about 13 qubits |
-| Rewriter | When a proof would save at least 1 s of simulation | It costs about 0.5 s to start (Python), and step 5 still simulates one state. In practice: CPU from about 18 qubits at 1,000 gates, GPU from about 22–24 |
+| Choi check | When predicted at most 0.05 s, or at most 2× the input states (never above 12 qubits) | Exact, but costs 4× per extra qubit. In practice: up to about 6–7 qubits at 1,000 gates per circuit, on the CPU |
+| Device | Whichever is predicted faster, counting CUDA start-up and CPU threads | Each process pays about 0.15 s to start CUDA and the GPU has a fixed cost per gate, so the CPU wins below about 17 qubits with 8 threads (16 with one). The GPU isn't even looked for (about 0.065 s) when the CPU plan is cheaper than that |
+| Rewriter | When a proof would save at least 2× the rewriter's predicted time | It costs about 0.4 s plus 0.08 s per thousand gates (and up to 6 s more searching on pairs of at most 128 gates); an inconclusive attempt saves nothing, and step 5 still simulates one state. In practice: CPU from about 19 qubits at 1,000 gates per circuit, GPU from about 23; never on circuits of 10^5 gates unless they are very wide |
+| Memory | Checked before any work | 2 input states and a working copy of 2^n × 16 bytes each (12 GiB at 28 qubits). A check that doesn't fit in RAM fails at once; one that doesn't fit on the GPU runs on the CPU (`--device gpu`: fails) |
 | Tolerance | 1e-9 | Rounding noise on equivalent pairs stayed below 1.3e-13 up to 10,000 gates; differences of 1e-8 in a rotation angle are still caught |
 
-The crossovers move on other hardware; every choice still gives a correct answer.
+The crossovers move on other hardware; every choice still gives a correct answer. Run
+[`qcanopy calibrate`](#qcanopy-calibrate) once to measure the constants on your machine;
+`check` then uses them automatically, and `--json` reports `"cost_model":"calibrated"`.
 
 **How sure is the answer?**
 
@@ -197,15 +207,61 @@ qcanopy sim circuit.qasm --input haar:42 --json
 states are written `|q[n-1] ... q[0]>`. `--top K` shows the K most likely states
 (default 16) and `--all` shows every state with nonzero probability. `--device` picks
 the backend as for `check`. The state vector takes 2^n × 16 bytes of memory (16 GiB at
-30 qubits).
+30 qubits); `sim` fails at once if that isn't available.
 
 **GPU or CPU.** `check` and `sim` use the GPU automatically when the build has CUDA
 support, a CUDA device is present, and the cost model predicts it is faster for the
-circuit (about 13 qubits and up); otherwise the CPU. `--device cpu` forces the
+circuit, CUDA start-up included (about 16–17 qubits and up); otherwise the CPU. `--device cpu` forces the
 CPU; `--device gpu` forces the GPU and exits with status 2 if it can't be used, saying
 whether the build lacks CUDA support or no device was found. The device used is shown
 as `[gpu]` / `[cpu]` in `check`'s result when it simulated, at the end of `sim`'s first
 line, and as `"device"` in both commands' `--json` output.
+
+**CPU threads.** With OpenMP, the CPU simulator uses several threads in one of two ways:
+- *Inside each gate*, for states of 14 qubits or more: the amplitudes are split across
+  threads. The results are bit-identical to one thread. On a Ryzen 7 9700X (8 cores) this
+  is 3.0–3.7× faster up to 21 qubits and 2.0–2.7× above, where memory bandwidth limits it.
+- *One state per thread*, for smaller states when there are several and enough work, for
+  example `--count 16` or `--stimulus all-basis`.
+
+Below 14 qubits with one state, a single thread is used. The default is one thread per
+physical core, not per hardware thread: each gate ends with all threads waiting for the
+slowest, and with every hardware thread busy some always lag (16 threads on the 9700X
+were barely faster than one). `--threads N` overrides it; `--threads 1` gives the
+single-threaded simulator for comparisons. The threads used are shown in `check`'s
+result (`[cpu, 8 threads]`), on `sim`'s first line, and as `"threads"` in `--json`.
+
+### `qcanopy calibrate`
+
+```sh
+qcanopy calibrate            # about a minute; --quick for about 15 s
+```
+
+Measures how fast this machine simulates and rewrites, and saves the cost model that
+`check` and `sim` use for their automatic choices. It generates its own circuits and times
+them in-process, so it needs no files:
+
+| Step | What it measures | What it sets |
+|---|---|---|
+| GPU fixed costs | the first GPU probe, then the first GPU run minus a later one | `gpu_probe`, `gpu_startup` |
+| CPU, one thread | seconds per gate per amplitude at 10–24 qubits | `cpu_per_gate_amp` |
+| CPU threads | several thread counts inside and outside the last-level cache; where splitting a gate starts to pay | `threads`, `cpu_max_speedup(_large)`, `cpu_thread_gain`, `split_min_qubits` |
+| GPU | two gate counts per size: cost per gate and per call | `gpu_per_gate`, `gpu_per_gate_amp`, `gpu_per_check` |
+| Rewriter | `run.py pair` on 2k–100k-gate pairs | `rewriter_start`, `rewriter_per_gate` |
+
+It then times a few runs it did not fit on and prints the prediction error, and what the
+model means for `check` (threads, how far the Choi check goes, where the GPU and the
+rewriter start). Options: `--quick`, `--max-qubits N` (default 24, less if memory is
+short), `--no-gpu`, `--no-rewriter`, `--output FILE`, `--dry-run`.
+
+The profile goes to `$QCANOPY_PROFILE` if set, else `%APPDATA%\qcanopy\calibration.json`
+on Windows or `~/.config/qcanopy/calibration.json` (`$XDG_CONFIG_HOME`) elsewhere.
+`check` and `sim` load it from there; `--profile FILE` picks another and `--no-profile`
+ignores it. A profile made on another CPU is ignored with a warning. Run it again after a
+hardware, driver or qcanopy change, with other heavy programs closed (it times wall clock).
+
+It does not change the tolerance, the number of input states, or how much time a proof
+is worth: those are statistical or policy choices, the same on every machine.
 
 ### `qcanopy generate`
 
@@ -284,10 +340,12 @@ const qcanopy::EquivResult r =
 
 - The simulator runs one state at a time, on the CPU or one GPU. Batching states on the
   GPU and reusing shared computation across circuits are planned but not implemented yet.
-- The rewriter runs as a separate Python process (about 0.5 s per pair), so `check`
-  only uses it on circuits large enough to gain from it (`--rewrite on` forces it).
-- The CPU simulator is single-threaded, and the cost model's constants come from one
-  machine.
+- The rewriter runs as a separate Python process (about 0.4 s plus 0.08 s per thousand
+  gates), so `check` only uses it where a proof would save clearly more than that
+  (`--rewrite on` forces it).
+- The built-in cost model was measured on one machine (Ryzen 7 9700X, RTX 4070);
+  `qcanopy calibrate` replaces it with this machine's. GPU constants are not re-checked
+  when the GPU changes but the CPU stays the same; calibrate again after a GPU change.
 - The rewriter runs on Linux and macOS only; on Windows `check` always simulates the
   full circuits.
 

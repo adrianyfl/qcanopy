@@ -5,7 +5,9 @@
 
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <random>
 #include <stdexcept>
 #include <vector>
 
@@ -391,6 +393,65 @@ namespace {
     }
 } // namespace
 
+namespace {
+    // A random circuit of h, rz, u and cx gates.
+    Circuit random_circuit(int n, int gates, uint64_t seed) {
+        std::mt19937_64 rng(seed);
+        std::uniform_real_distribution<double> angle(-3.0, 3.0);
+        Circuit c(n);
+        for (int g = 0; g < gates; ++g) {
+            const auto q = static_cast<uint8_t>(rng() % n);
+            switch (rng() % 4) {
+                case 0: c.add(make_gate(GateKind::H, q)); break;
+                case 1: c.add(make_gate(GateKind::RZ, q, {angle(rng), 0, 0})); break;
+                case 2: c.add(make_gate(GateKind::U, q, {angle(rng), angle(rng), angle(rng)})); break;
+                default: c.add(make_gate(GateKind::CX, q, static_cast<uint8_t>((q + 1 + rng() % (n - 1)) % n))); break;
+            }
+        }
+        return c;
+    }
+
+    // CPU multithreading (OpenMP): both levels give exactly the single-threaded results.
+    void test_threads() {
+        const Simulator serial(false, 1), parallel(false, 4);
+        CHECK(serial.threads() == 1);
+        CHECK(parallel.threads() == (Simulator::built_with_openmp() ? 4 : 1));
+        CHECK(Simulator::default_threads() >= 1 && Simulator(false).threads() == Simulator::default_threads());
+        CHECK(Simulator::resolve_threads(0) == Simulator::default_threads());
+
+        // Inside each gate (from kParallelMinQubits): bit-identical, since no sum is reordered.
+        const int n = Simulator::kParallelMinQubits;
+        const Circuit c = random_circuit(n, 300, 1);
+        const StateVector in = haar_random_state(n, 3);
+        CHECK(serial.execute(c, in).amplitudes == parallel.execute(c, in).amplitudes);
+        CHECK(parallel.threads_used(n, 300, 1) == parallel.threads());
+        CHECK(parallel.threads_used(n - 1, 300, 1) == 1);
+
+        // One state per thread (8 qubits, 16 states): the same outputs, index for index.
+        const Circuit s = random_circuit(8, 2000, 2);
+        const Stimulus stim = haar_random_states(8, 16, 4);
+        const auto x = serial.execute(s, stim), y = parallel.execute(s, stim);
+        bool same = x.size() == y.size();
+        for (std::size_t i = 0; same && i < x.size(); ++i) same = x[i].amplitudes == y[i].amplitudes;
+        CHECK(same);
+        CHECK(parallel.threads_used(8, 2000, 16) == parallel.threads());
+        CHECK(parallel.threads_used(8, 10, 16) == 1);   // too little work to share out
+
+        // The checker: same verdicts, witness and deviation in both modes, with early stops.
+        for (const int width : {8, n}) {
+            const Circuit a = random_circuit(width, 400, 5);
+            Circuit b = a;
+            b.add(make_gate(GateKind::RZ, 0, {1e-3, 0, 0}));
+            const Stimulus states = haar_random_states(width, 6, 7);
+            const EquivalenceChecker one(1e-9, false, 1), four(1e-9, false, 4);
+            const EquivResult r1 = one.check(a, b, states), r4 = four.check(a, b, states);
+            CHECK(!r1.equivalent && !r4.equivalent);
+            CHECK(r1.failing_index == r4.failing_index && r1.deviation == r4.deviation);
+            CHECK(four.check(a, a, states).equivalent && four.check(a, a, states).stimuli_checked == 6);
+        }
+    }
+}
+
 int main() {
     test_execute_each();
     test_miter();
@@ -405,6 +466,7 @@ int main() {
     test_check_choi_equivalent();
     test_check_choi_not_equivalent();
     test_check_choi_invalid_inputs();
+    test_threads();
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::printf("all equiv tests passed\n");
     return 0;

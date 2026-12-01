@@ -38,6 +38,7 @@ add_test(NAME test_cli_commands COMMAND ${CMAKE_COMMAND}
   -P "${CMAKE_CURRENT_SOURCE_DIR}/test_cli_commands.cmake")
 
 qcanopy_add_test(test_sim_cuda cpp/test_cuda_sim.cpp qcanopy::equiv)
+qcanopy_add_test(test_fuse cpp/test_fuse.cpp qcanopy::sim)
 set_tests_properties(test_sim_cuda PROPERTIES SKIP_RETURN_CODE 77)   # no GPU -> "Skipped"
 
 add_test(NAME test_generator_cli COMMAND ${CMAKE_COMMAND}

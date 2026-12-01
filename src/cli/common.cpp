@@ -5,14 +5,30 @@
 #include "qcanopy/parser.hpp"
 #include "qcanopy/sim.hpp"
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <locale>
 #include <new>
 #include <sstream>
+
+#if defined(__linux__)
+#include <sys/resource.h>
+#include <unistd.h>
+#elif defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 namespace qcanopy::cli {
 
@@ -78,6 +94,13 @@ namespace qcanopy::cli {
 
     const char* device_name(bool gpu) { return gpu ? "gpu" : "cpu"; }
 
+    int parse_threads(const std::string& key, const std::string& s) {
+        if (s == "auto") return 0;
+        const uint64_t v = parse_uint(key, s);
+        if (v < 1 || v > 4096) throw UsageError(key + " expects auto or a thread count from 1 to 4096, got '" + s + "'");
+        return static_cast<int>(v);
+    }
+
     bool allow_gpu(Device device) {
         if (device == Device::Cpu) return false;
         if (device == Device::Gpu && !Simulator::gpu_available())
@@ -87,17 +110,125 @@ namespace qcanopy::cli {
         return true;
     }
 
-    double predict_seconds(int qubits, std::size_t gates, std::size_t runs, bool gpu) {
-        const double amps = std::ldexp(1.0, qubits);
-        const double work = static_cast<double>(gates) * static_cast<double>(runs);
-        if (!gpu) return work * amps * cost::kCpuPerGateAmp;
-        return cost::kGpuPerCheck + work * (cost::kGpuPerGate + amps * cost::kGpuPerGateAmp);
+    double cpu_speedup(const CostModel& m, int threads, int qubits, std::size_t runs) {
+        if (threads <= 1) return 1.0;
+        if (qubits >= m.split_min_qubits)
+            return std::min(qubits <= m.cpu_cache_qubits ? m.cpu_max_speedup : m.cpu_max_speedup_large,
+                            1.0 + m.cpu_thread_gain * (threads - 1));
+        // One state per thread: whole states in parallel, in rounds of `threads`.
+        if (runs <= 1) return 1.0;
+        const double rounds = std::ceil(static_cast<double>(runs) / threads);
+        return static_cast<double>(runs) / rounds;
     }
 
-    bool choose_gpu(Device device, bool gpu_present, int qubits, std::size_t gates, std::size_t runs) {
+    double predict_seconds(const CostModel& m, int qubits, std::size_t gates, std::size_t runs, bool gpu,
+                           int threads) {
+        const double amps = std::ldexp(1.0, qubits);
+        const double work = static_cast<double>(gates) * static_cast<double>(runs);
+        if (!gpu) return work * amps * m.cpu_per_gate_amp / cpu_speedup(m, threads, qubits, runs);
+        return m.gpu_startup + m.gpu_per_check + work * (m.gpu_per_gate + amps * m.gpu_per_gate_amp);
+    }
+
+    bool gpu_worth_probing(const CostModel& m, double cpu_seconds) {
+        return cpu_seconds > m.gpu_startup + m.gpu_per_check + m.gpu_probe;
+    }
+
+    int choose_threads(int threads_opt, const CostModel& m) {
+        if (threads_opt > 0) return Simulator::resolve_threads(threads_opt);
+        const char* env = std::getenv("OMP_NUM_THREADS");
+        if ((env && *env) || m.threads <= 0) return Simulator::resolve_threads(0);
+        return Simulator::resolve_threads(m.threads);
+    }
+
+    std::uint64_t state_bytes(int qubits) { return std::uint64_t{16} << qubits; }
+
+    namespace {
+#if defined(__linux__)
+        // First integer in a file, or nullopt ("max" in cgroup files reads as nullopt).
+        std::optional<std::uint64_t> read_number(const std::filesystem::path& path) {
+            std::ifstream in(path);
+            std::uint64_t v = 0;
+            if (in >> v) return v;
+            return std::nullopt;
+        }
+
+        // The tightest cgroup v2 limit on this process: every ancestor's memory.max minus its
+        // memory.current. In a container the process's cgroup is usually the root of the view.
+        std::optional<std::uint64_t> cgroup_available() {
+            std::ifstream self("/proc/self/cgroup");
+            std::string line, rel;
+            while (std::getline(self, line))
+                if (line.rfind("0::", 0) == 0) rel = line.substr(3);
+            const std::filesystem::path root = "/sys/fs/cgroup";
+            std::filesystem::path dir = root;
+            const std::filesystem::path sub = std::filesystem::path(rel).relative_path();
+            if (!sub.empty()) dir /= sub;
+            std::optional<std::uint64_t> best;
+            for (;;) {
+                const auto max = read_number(dir / "memory.max");
+                const auto cur = read_number(dir / "memory.current");
+                if (max && cur) {
+                    const std::uint64_t left = *max > *cur ? *max - *cur : 0;
+                    best = best ? std::min(*best, left) : left;
+                }
+                if (dir == root || dir.parent_path() == dir) break;
+                dir = dir.parent_path();
+            }
+            return best;
+        }
+#endif
+    } // namespace
+
+    std::optional<std::uint64_t> available_memory() {
+        std::optional<std::uint64_t> best;
+        const auto take = [&](std::uint64_t v) { best = best ? std::min(*best, v) : v; };
+#if defined(__linux__)
+        {
+            std::ifstream in("/proc/meminfo");
+            std::string key;
+            std::uint64_t kib = 0;
+            std::string unit;
+            while (in >> key >> kib >> unit)
+                if (key == "MemAvailable:") { take(kib * 1024); break; }
+        }
+        if (const auto c = cgroup_available()) take(*c);
+        rlimit lim{};
+        if (getrlimit(RLIMIT_AS, &lim) == 0 && lim.rlim_cur != RLIM_INFINITY) {
+            std::ifstream statm("/proc/self/statm");
+            std::uint64_t pages = 0;
+            statm >> pages;
+            const std::uint64_t mapped = pages * static_cast<std::uint64_t>(sysconf(_SC_PAGESIZE));
+            take(lim.rlim_cur > mapped ? lim.rlim_cur - mapped : 0);
+        }
+#elif defined(_WIN32)
+        MEMORYSTATUSEX status{};
+        status.dwLength = sizeof(status);
+        if (GlobalMemoryStatusEx(&status)) take(status.ullAvailPhys);
+#endif
+        return best;
+    }
+
+    std::string format_bytes(std::uint64_t bytes) {
+        std::ostringstream s;
+        s.imbue(std::locale::classic());
+        s << std::fixed << std::setprecision(1);
+        if (bytes >= (std::uint64_t{1} << 30)) s << std::ldexp(static_cast<double>(bytes), -30) << " GiB";
+        else s << std::setprecision(0) << std::ldexp(static_cast<double>(bytes), -20) << " MiB";
+        return s.str();
+    }
+
+    void require_memory(std::uint64_t bytes, const std::string& what) {
+        const auto avail = available_memory();
+        if (avail && bytes > *avail)
+            throw std::runtime_error("not enough memory: " + what + " needs " + format_bytes(bytes) +
+                                     ", but only " + format_bytes(*avail) + " is available");
+    }
+
+    bool choose_gpu(const CostModel& m, Device device, bool gpu_present, int qubits, std::size_t gates,
+                    std::size_t runs, int threads) {
         if (device != Device::Auto) return device == Device::Gpu;
         return gpu_present &&
-               predict_seconds(qubits, gates, runs, true) < predict_seconds(qubits, gates, runs, false);
+               predict_seconds(m, qubits, gates, runs, true) < predict_seconds(m, qubits, gates, runs, false, threads);
     }
 
     Circuit load_circuit(const std::string& path) {
