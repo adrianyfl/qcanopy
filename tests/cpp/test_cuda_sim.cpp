@@ -5,8 +5,11 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <fstream>
 #include <random>
+#include <string>
 
 using namespace qcanopy;
 
@@ -29,6 +32,26 @@ namespace {
                         what, n, static_cast<unsigned long long>(seed), d);
             ++failures;
         }
+    }
+
+    // Bytes of RAM still available (Linux MemAvailable), or 0 if unknown.
+    std::uint64_t available_ram() {
+        std::ifstream in("/proc/meminfo");
+        std::string key, unit;
+        std::uint64_t kib = 0;
+        while (in >> key >> kib >> unit)
+            if (key == "MemAvailable:") return kib * 1024;
+        return 0;
+    }
+
+    // Whether an n-qubit comparison fits: the CPU result, the GPU result and the copies made
+    // on the way, about 4 state vectors. Too big a size must be skipped up front: on Linux an
+    // allocation beyond RAM is not reported as bad_alloc, the process is killed instead.
+    // Unknown RAM: up to 26 qubits (1 GiB per state).
+    bool fits(int n) {
+        const std::uint64_t need = std::uint64_t{4} * (std::uint64_t{16} << n);
+        const std::uint64_t avail = available_ram();
+        return avail ? need <= avail : n <= 26;
     }
 
     // Random mix of fixed, parameterized and 2-qubit gates; 2-qubit gates use
@@ -56,6 +79,7 @@ namespace {
 } // namespace
 
 int main() {
+    std::setvbuf(stdout, nullptr, _IOLBF, 0);   // keep the report even if the process dies
     const Simulator cpu(false), gpu(true);
     if (!gpu.uses_gpu()) {
         std::printf("SKIP: GPU path not available (CPU-only build, or no GPU on this node)\n");
@@ -64,6 +88,10 @@ int main() {
     gpu.execute(Circuit(1));   // warm-up: creates the CUDA context
     using clock = std::chrono::steady_clock;
     for (int n : {1, 2, 3, 5, 8, 12, 16, 20, 22, 24, 26, 28, 30}) {
+        if (!fits(n)) {
+            std::printf("n=%2d  skipped: not enough memory for the comparison\n", n);
+            continue;
+        }
 	try{
 	    const int gates = n >= 24 ? 50 : 300;
             const int seeds = n >= 24 ? 1 : 3;
