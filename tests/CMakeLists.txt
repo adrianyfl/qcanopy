@@ -17,9 +17,30 @@ qcanopy_add_test(test_dataset_io cpp/test_dataset_io.cpp qcanopy::generator)
 qcanopy_add_test(test_qasm_writer cpp/test_qasm_writer.cpp qcanopy::generator)
 qcanopy_add_test(test_stimulus cpp/test_stimulus.cpp qcanopy::equiv)
 qcanopy_add_test(test_equiv cpp/test_equiv.cpp qcanopy::equiv)
+qcanopy_add_test(test_cli_check cpp/test_cli_check.cpp qcanopy::cli)
+
+if(Python3_Interpreter_FOUND)
+  target_compile_definitions(test_cli_check PRIVATE QCANOPY_TEST_HAVE_PYTHON=1)
+else()
+  target_compile_definitions(test_cli_check PRIVATE QCANOPY_TEST_HAVE_PYTHON=0)
+endif()
+add_test(NAME test_check_cli COMMAND ${CMAKE_COMMAND}
+  "-DQCANOPY=$<TARGET_FILE:qcanopy>" "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}"
+  -P "${CMAKE_CURRENT_SOURCE_DIR}/test_check_cli.cmake")
+if(Python3_Interpreter_FOUND)
+  set(QCANOPY_TEST_HAVE_PYTHON ON)
+else()
+  set(QCANOPY_TEST_HAVE_PYTHON OFF)
+endif()
+add_test(NAME test_cli_commands COMMAND ${CMAKE_COMMAND}
+  "-DQCANOPY=$<TARGET_FILE:qcanopy>" "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}"
+  "-DHAVE_PYTHON=${QCANOPY_TEST_HAVE_PYTHON}"
+  -P "${CMAKE_CURRENT_SOURCE_DIR}/test_cli_commands.cmake")
+
 qcanopy_add_test(test_sim_cuda cpp/test_cuda_sim.cpp qcanopy::equiv)
 qcanopy_add_test(test_fuse cpp/test_fuse.cpp qcanopy::sim)
 set_tests_properties(test_sim_cuda PROPERTIES SKIP_RETURN_CODE 77)   # no GPU -> "Skipped"
+
 add_test(NAME test_generator_cli COMMAND ${CMAKE_COMMAND}
   "-DGENERATOR=$<TARGET_FILE:qcanopy_generate>" "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}"
   -P "${CMAKE_CURRENT_SOURCE_DIR}/test_cli.cmake")
