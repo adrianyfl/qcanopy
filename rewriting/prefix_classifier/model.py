@@ -9,6 +9,7 @@ import math
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Mapping, Tuple
+from .parameters import angle_key, canonical_parameter, parameter_key
 
 
 class InputError(ValueError):
@@ -77,8 +78,18 @@ def param_json(value):
 
 
 def param_equal(left, right):
-    # No tolerance, symbolic evaluation, or angle rounding is performed.
+    a,b=angle_key(left),angle_key(right)
+    if a is not None and b is not None:
+        return a==b
     return type(left) is type(right) and left == right
+
+
+def param_key(value):
+    return ('variable',value.name) if isinstance(value,Variable) else parameter_key(value)
+
+
+def canonical_param_json(value):
+    return param_json(value) if isinstance(value,Variable) else canonical_parameter(value)
 
 
 @dataclass(frozen=True)
@@ -185,7 +196,7 @@ class CircuitDAG:
         if pattern and not nodes:
             raise InputError("empty pattern members are unsupported in qclass-library/1")
         phase = parameter(data.get("global_phase", 0), "global_phase")
-        if pattern and phase != 0:
+        if pattern and not param_equal(phase,0):
             raise InputError("v1 patterns must have zero explicit global_phase")
         return cls(n, tuple(sorted(nodes, key=lambda g: g.id)), tuple(sorted(edges)), phase,
                    MappingProxyType(by_id), MappingProxyType(prev), MappingProxyType(nxt),

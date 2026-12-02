@@ -60,6 +60,11 @@ namespace {
         CHECK(parse({"--help"}).help);
         CHECK(parse({"a", "--help", "--bogus"}).help);
         CHECK(parse({"a", "b", "--overlap"}).rewriter.overlap);
+        CHECK(parse({"a", "b", "--boundary-guided"}).rewriter.boundary_guided);
+        CHECK(parse({"a", "b", "--boundary-guided"}).rewrite == RewriteMode::On);
+        CHECK(parse({"a", "b", "--rewrite-classes", "rules.json"}).rewriter.classes == "rules.json");
+        CHECK(rejects({"a", "b", "--boundary-guided", "--no-rewrite"}));
+        CHECK(rejects({"a", "b", "--rewrite-classes", "x", "--rewrite", "off"}));
         CHECK(parse({"a", "b"}).threads == 0 && parse({"a", "b", "--threads", "auto"}).threads == 0);
         CHECK(parse({"a", "b", "--threads", "4"}).threads == 4);
         CHECK(rejects({"a", "b", "--threads", "0"}) && rejects({"a", "b", "--threads", "x"}));
@@ -194,6 +199,27 @@ namespace {
         CHECK(rejects_proof(with(kInconclusive, "\"inconclusive\"", "\"equivalent_up_to_global_phase\"")));
         CHECK(rejects_proof("{not json"));
         CHECK(rejects_proof(with(kInconclusive, "\"id\":\"g2\"", "\"id\":\"g9\"")));  // duplicate id
+        CHECK(rejects_proof(with(kInconclusive, "\"layout\":", "\"normalization\":{\"exact\":false},\"layout\":")));
+    }
+
+    void test_native_transport() {
+        const std::string text = R"({"schema":"qrewrite-pair/1","layout":{"cores_used":true},
+          "proof":{"verdict":"inconclusive","proof":[],
+            "residual_left":{"schema":"qdag/1","num_qubits":2,"nodes":[{"id":"u","op":"u2","qubits":[0],"params":[0,"pi"]}],"edges":[]},
+            "residual_right":{"schema":"qdag/1","num_qubits":2,"nodes":[],"edges":[]}},
+          "native_residuals":{"schema":"qnative-residuals/1",
+            "left":{"schema":"qdag/1","num_qubits":2,"nodes":[{"id":"n","op":"u","qubits":[0],"params":[1.5707963267948966,0,3.141592653589793]}],"edges":[]},
+            "right":{"schema":"qdag/1","num_qubits":2,"nodes":[],"edges":[]}}})";
+        std::istringstream in(text);
+        const PairProof p = parse_pair_proof(in, 2);
+        CHECK(!p.proved && p.left.size() == 1 && p.left.gates[0].kind == GateKind::U);
+        CHECK(std::abs(p.left.gates[0].m[0].real() - std::sqrt(0.5)) < 1e-12);
+        CHECK(rejects_proof(with(text, "qnative-residuals/1", "unknown/1")));
+
+        const std::string matrix = with(with(kInconclusive, "\"rz\"", "\"unitary_1q\""), "[0.25]", "[0,0,1,0,1,0,0,0]");
+        std::istringstream min(matrix);
+        const PairProof m = parse_pair_proof(min, 2);
+        CHECK(m.left.gates[0].kind == GateKind::U1Q && m.left.gates[0].m[1] == cplx(1,0));
     }
 
     // A long residual is read in linear time (it used to be quadratic: minutes at 10^5 gates).
@@ -542,6 +568,63 @@ namespace {
         const CheckOutcome r = check_circuits(qasm(2, "cx q[0],q[1];\n"), qasm(2, "cz q[0],q[1];\n"), o);
         CHECK(r.rewrite != RewriteStatus::Skipped && !r.equiv.equivalent);
     }
+
+    void test_boundary_guided_partial_proof() {
+        CheckOptions o = with_rewriter();
+        o.rewriter.boundary_guided = true;
+        o.rewriter.overlap = true;
+        // The shipped catalog contains CX = H(target) CZ H(target).
+        const CheckOutcome r = check_circuits(qasm(2, "cx q[0],q[1]; h q[1];"),
+                                             qasm(2, "h q[1]; cz q[0],q[1];"), o);
+        CHECK(r.rewrite == RewriteStatus::Proved && r.equiv.equivalent && r.phase_measured);
+        CHECK(r.residual_a == 0 && r.residual_b == 0);
+    }
+
+    void test_symbolic_u2_residual_reaches_simulator() {
+        const auto dir = std::filesystem::temp_directory_path() / ("qcanopy-native-" + std::to_string(std::random_device{}()));
+        std::filesystem::create_directories(dir);
+        const auto path = dir / "classes.json";
+        std::ofstream f(path);
+        // H = U2(0,5pi/4) Tdg. Partial cancellation leaves a symbolic U2.
+        f << R"({"schema":"qclass-library/1","equivalence":"exact_unitary","classes":[
+          {"id":"H","num_qubits":1,"members":[
+            {"id":"h","dag":{"schema":"qdag/1","num_qubits":1,"nodes":[{"id":"h","op":"h","qubits":[0]}],"edges":[]}},
+            {"id":"word","dag":{"schema":"qdag/1","num_qubits":1,"nodes":[{"id":"a","op":"tdg","qubits":[0]},
+              {"id":"b","op":"u2","qubits":[0],"params":[0,"5*pi/4"]}],"edges":[{"source":"a","target":"b","qubit":0}]}}
+          ]}]})";
+        f.close();
+        CheckOptions o = with_rewriter();
+        o.rewriter.boundary_guided = true; o.rewriter.overlap = true; o.rewriter.classes = path.string();
+        o.method = Method::Choi;
+        const CheckOutcome r = check_circuits(qasm(1, "h q[0];"), qasm(1, "tdg q[0];"), o);
+        CHECK(r.rewrite == RewriteStatus::Inconclusive && !r.equiv.equivalent);
+        CHECK(r.residual_a == 1 && r.residual_b == 0 && r.rewrite_error.empty());
+        std::filesystem::remove_all(dir);
+    }
+
+    void test_opaque_residual_reaches_simulator() {
+        Circuit a(1);
+        const double s = std::sqrt(0.5);
+        a.add(make_unitary_1q(0, {cplx(s),cplx(s),cplx(s),cplx(-s)}));
+        CheckOptions o = with_rewriter();o.method = Method::Choi;
+        const CheckOutcome r = check_circuits(a, qasm(1, "h q[0];"), o);
+        CHECK(r.rewrite == RewriteStatus::Inconclusive && r.equiv.equivalent);
+        CHECK(r.residual_a == 1 && r.residual_b == 1 && r.rewrite_error.empty());
+
+        // Nonadjacent, reversed physical ports exercise the matrix wire convention.
+        Circuit two(3);
+        two.add(make_unitary_2q(2, 0, make_gate(GateKind::CX, 2, 0).m));
+        const CheckOutcome t = check_circuits(two, qasm(3, "cx q[2],q[0];"), o);
+        CHECK(t.rewrite == RewriteStatus::Inconclusive && t.equiv.equivalent);
+        CHECK(t.residual_a == 1 && t.residual_b == 1 && t.rewrite_error.empty());
+    }
+
+    void test_rewriter_preserves_output_layout() {
+        CheckOptions o = with_rewriter(); o.method = Method::Choi;
+        const CheckOutcome r = check_circuits(qasm(2, "swap q[0],q[1];"), qasm(2, ""), o);
+        CHECK(r.rewrite == RewriteStatus::Inconclusive);
+        CHECK(!r.equiv.equivalent && !r.rewriter_contradicted && r.rewrite_error.empty());
+    }
 #endif
 
     // --device: cpu never uses the GPU, auto does not use it for a tiny pair (plan_check covers
@@ -605,6 +688,7 @@ int main() {
     test_args();
     test_build_stimulus();
     test_parse_pair_proof();
+    test_native_transport();
     test_parse_long_residual();
     test_fallback_when_rewriter_fails();
     test_default_small_pair();
@@ -619,6 +703,10 @@ int main() {
     test_rewriter_residual_not_equivalent();
     test_rewriter_residual_equivalent();
     test_rewriter_overlap();
+    test_boundary_guided_partial_proof();
+    test_symbolic_u2_residual_reaches_simulator();
+    test_opaque_residual_reaches_simulator();
+    test_rewriter_preserves_output_layout();
 #else
     std::printf("Python 3.9+ not found at configure time: skipping rewriter tests\n");
 #endif

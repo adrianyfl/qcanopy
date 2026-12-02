@@ -109,6 +109,10 @@ qcanopy check A B [options]
 | `--profile FILE` / `--no-profile` | Cost model from this [calibration](#qcanopy-calibrate) profile, or the built-in one (default: the saved profile if there is one) |
 | `--rewrite MODE` | Run the rewriter first: `auto` (default), `on` or `off`. `--no-rewrite` is short for `off` |
 | `--overlap` | Let the rewriter try overlapping rule substitutions (slower, proves more). Implies `--rewrite on` unless `--rewrite` is given |
+| `--boundary-guided` | Match both circuit boundaries through fixed equivalence classes; with `--overlap`, consume matching parts and retain their remainder. Implies `--rewrite on` unless `--rewrite` is given |
+| `--rewrite-regions` | Rewrite B's local DAG regions toward A, then run guided boundary cancellation |
+| `--rewrite-threads N` | Region search threads, 1–64 (default 1); requires `--rewrite-regions`; independent of simulator `--threads` |
+| `--rewrite-classes FILE` | Use another verified Python class catalog. Implies `--rewrite on` unless `--rewrite` is given |
 | `--json` | Print the result as one JSON object, including the `"method"`, `"device"` and `"rewriter"` used |
 | `--quiet` | Print nothing; report the answer by exit status only |
 
@@ -195,12 +199,16 @@ benchmark files, 6,365 parse; 947 of the rest exceed 32 qubits.
 `--json` prints its full output. An inconclusive `prove` does not mean the circuits
 differ: use `check` for an answer.
 
+See [Rewriting](rewriting/README.md) for pair and single-circuit interfaces,
+threaded region search, and Python/DAG usage.
+
 ### `qcanopy sim`
 
 ```sh
 qcanopy sim circuit.qasm                       # from |0...0>, 16 most likely states
 qcanopy sim circuit.qasm --input basis:5 --all
 qcanopy sim circuit.qasm --input haar:42 --json
+qcanopy sim circuit.qasm --reuse-prefix --overlap --json
 ```
 
 `--input` is `zero` (default), `basis:INDEX`, `haar:SEED` or `product:SEED`. Basis
@@ -208,6 +216,14 @@ states are written `|q[n-1] ... q[0]>`. `--top K` shows the K most likely states
 (default 16) and `--all` shows every state with nonzero probability. `--device` picks
 the backend as for `check`. The state vector takes 2^n × 16 bytes of memory (16 GiB at
 30 qubits); `sim` fails at once if that isn't available.
+
+**Local prefix reuse.** With zero input, `--reuse-prefix` runs the separate
+[single-circuit reuse planner](rewriting/README.md#single-circuit-simulation).
+The balanced mode caches a shared A state inside different local A+r_i blocks,
+then assembles the state and simulates the remainder. `--json` reports actual
+seed computations, cache hits and planning/execution times. `--reuse-no-cache`
+is a diagnostic control using the same plan without caching. This feature is
+opt-in and CPU-validated; its cost estimates are not GPU-calibrated.
 
 **GPU or CPU.** `check` and `sim` use the GPU automatically when the build has CUDA
 support, a CUDA device is present, and the cost model predicts it is faster for the

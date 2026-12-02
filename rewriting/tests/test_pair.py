@@ -22,6 +22,24 @@ class PairProofTests(unittest.TestCase):
         p=structural_peel(a,b)
         self.assertTrue(p['equivalent']);self.assertEqual(p['removed'],6)
 
+    def test_boundary_masks_protect_fixed_inputs_and_unmatched_outputs(self):
+        # A common H on an ancillary wire changes its fixed input subspace.
+        # A shared data-only head remains safe to cancel.
+        a=d(2,('h',[1]),('x',[0]),('cx',[0,1]))
+        b=d(2,('h',[1]),('x',[0]),('cz',[0,1]))
+        p=structural_peel(a,b,prefix_qubits={0},suffix_qubits=set())
+        self.assertEqual(p['removed'],2)
+        self.assertEqual({g.op for g in p['left'].nodes},{'h','cx'})
+        # Multi-wire gates may not sneak past a mask through an allowed operand.
+        a=d(2,('cx',[0,1]))
+        self.assertEqual(structural_peel(a,a,prefix_qubits={0},suffix_qubits={0})['removed'],0)
+        a=d(2,('x',[0]),('h',[1]));b=d(2,('z',[0]),('h',[1]))
+        p=structural_peel(a,b,prefix_qubits=set(),suffix_qubits={1})
+        self.assertEqual(p['removed'],2)
+        self.assertEqual(p['trace'][0]['side'],'suffix')
+        for mask in [{-1},{2},{True}]:
+            with self.assertRaises(ValueError):structural_peel(a,b,prefix_qubits=mask)
+
     def test_fixed_class_proof_and_identity_region(self):
         r=prove_pair(d(1,('s',[0])),d(1,('t',[0]),('t',[0])),self.lib)
         self.assertEqual(r['verdict'],'equivalent_up_to_global_phase')
@@ -51,6 +69,18 @@ class PairProofTests(unittest.TestCase):
         for a,b in [(d(1),d(1,('z',[0]))),(d(2),d(2,('swap',[0,1]))),
                     (d(1,('h',[0])),d(1,('x',[0])))]:
             self.assertEqual(prove_pair(a,b,self.lib)['verdict'],'inconclusive')
+
+    def test_overlap_can_extract_a_smaller_unproved_residual(self):
+        a=d(2,('sdg',[0]),('sx',[0]),('s',[0]),('x',[0]),('cx',[0,1]))
+        b=d(2,('z',[0]),('h',[0]),('x',[0]),('cz',[0,1]))
+        r=prove_pair(a,b,self.lib,Limits(max_qubits=1,max_gates=16,time_limit_seconds=1),
+            OverlapLimits(max_qubits=1,max_candidates=500,max_views=3000,max_members_per_class=8,
+                max_views_per_match=24,max_match_attempts=1000000),
+            enable_overlap=True,base_seconds=2,overlap_seconds=5,retain_partial_overlap=True)
+        self.assertEqual(r['verdict'],'inconclusive')
+        self.assertTrue(r['overlap_accepted'])
+        self.assertEqual([len(r['residual_left']['nodes']),len(r['residual_right']['nodes'])],[1,1])
+        self.assertTrue(any(p['kind']=='overlap_substitution' for p in r['proof']))
 
     def test_explicit_global_phase_is_allowed_and_residual_budget_is_not_success(self):
         a=sequence_to_dag(1,[],phase=.123);b=sequence_to_dag(1,[],phase=-.456)

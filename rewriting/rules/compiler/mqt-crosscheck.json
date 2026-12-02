@@ -1,0 +1,105 @@
+{
+  "method": "Independent MQT numerical construction checker corroboration; exact symbolic proofs in verification.json are the acceptance criterion",
+  "rows": [
+    {
+      "class_id": "compiler_single_fusion_0",
+      "member": "fused",
+      "verdict": "equivalent"
+    },
+    {
+      "class_id": "compiler_single_fusion_1",
+      "member": "fused",
+      "verdict": "equivalent"
+    },
+    {
+      "class_id": "compiler_single_fusion_2",
+      "member": "fused",
+      "verdict": "equivalent"
+    },
+    {
+      "class_id": "eq_b5b02ccb38ea17cb",
+      "member": "m001_38183b32c9",
+      "verdict": "equivalent"
+    },
+    {
+      "class_id": "eq_b5b02ccb38ea17cb",
+      "member": "m002_9aaa1d4079",
+      "verdict": "equivalent"
+    },
+    {
+      "class_id": "eq_b5b02ccb38ea17cb",
+      "member": "compiler_phase_1",
+      "verdict": "equivalent"
+    },
+    {
+      "class_id": "eq_b5b02ccb38ea17cb",
+      "member": "compiler_fused_2",
+      "verdict": "equivalent"
+    },
+    {
+      "class_id": "eq_b5b02ccb38ea17cb",
+      "member": "compiler_phase_2",
+      "verdict": "equivalent"
+    },
+    {
+      "class_id": "compiler_cv",
+      "member": "decomposition",
+      "verdict": "equivalent"
+    },
+    {
+      "class_id": "compiler_cv",
+      "member": "fused",
+      "verdict": "equivalent"
+    },
+    {
+      "class_id": "compiler_cv",
+      "member": "phase",
+      "verdict": "equivalent"
+    },
+    {
+      "class_id": "compiler_cvdg",
+      "member": "decomposition",
+      "verdict": "equivalent"
+    },
+    {
+      "class_id": "compiler_cvdg",
+      "member": "fused",
+      "verdict": "equivalent"
+    },
+    {
+      "class_id": "compiler_cvdg",
+      "member": "phase",
+      "verdict": "equivalent"
+    },
+    {
+      "class_id": "eq_69713a424c6902a5",
+      "member": "m001_80127ad29d",
+      "verdict": "equivalent"
+    },
+    {
+      "class_id": "eq_69713a424c6902a5",
+      "member": "m002_19e8702822",
+      "verdict": "equivalent"
+    },
+    {
+      "class_id": "eq_69713a424c6902a5",
+      "member": "compiler_periodic_phase",
+      "verdict": "equivalent"
+    },
+    {
+      "class_id": "compiler_mcx_4",
+      "member": "parity",
+      "verdict": "equivalent"
+    },
+    {
+      "class_id": "compiler_mcx_5",
+      "member": "parity",
+      "verdict": "equivalent"
+    },
+    {
+      "class_id": "compiler_mcx_6",
+      "member": "parity",
+      "verdict": "equivalent"
+    }
+  ]
+}

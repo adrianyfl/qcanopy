@@ -49,6 +49,11 @@ namespace qcanopy::cli {
         "  --no-rewrite      Same as --rewrite off.\n"
         "  --overlap         Let the rewriter try overlapping rule substitutions (slower); implies\n"
         "                    --rewrite on unless --rewrite is given.\n"
+        "  --boundary-guided Use fixed-member frontier links; --overlap allows partial members.\n"
+        "  --rewrite-regions Rewrite B's DAG regions toward A, then cancel pair boundaries.\n"
+        "  --rewrite-threads N  Native region search threads, 1..64 (default 1); requires\n"
+        "                    --rewrite-regions. Independent of simulator --threads.\n"
+        "  --rewrite-classes FILE  Optional verified Python class catalog.\n"
         "  --json            Print the result as one JSON object.\n"
         "  --quiet           Print nothing; report the verdict by exit status only.\n"
         "  --help            Show this help.\n"
@@ -215,15 +220,26 @@ namespace qcanopy::cli {
     } // namespace
 
     CheckOptions parse_check_args(int argc, const char* const* argv) {
-        const Args args(argc, argv, {"--no-rewrite", "--overlap", "--json", "--quiet", "--no-profile"},
+        const Args args(argc, argv, {"--no-rewrite", "--overlap", "--boundary-guided", "--rewrite-regions", "--json", "--quiet", "--no-profile"},
                         {"--method", "--stimulus", "--count", "--seed", "--tol", "--device", "--rewrite",
-                         "--threads", "--profile"});
+                         "--threads", "--profile", "--rewrite-classes", "--rewrite-threads"});
         CheckOptions opts;
         if (args.help()) { opts.help = true; return opts; }
         args.expect_positional(2, 2, "two circuit files");
         opts.file_a = args.positional()[0];
         opts.file_b = args.positional()[1];
         opts.rewriter.overlap = args.has("--overlap");
+        opts.rewriter.boundary_guided = args.has("--boundary-guided");
+        opts.rewriter.region_rewrite = args.has("--rewrite-regions");
+        if (auto v = args.get("--rewrite-threads")) {
+            const auto n = parse_uint("--rewrite-threads", *v);
+            if (n < 1 || n > 64) throw UsageError("--rewrite-threads must be between 1 and 64");
+            if (!opts.rewriter.region_rewrite) throw UsageError("--rewrite-threads requires --rewrite-regions");
+            opts.rewriter.region_threads = static_cast<int>(n);
+        }
+        if (opts.rewriter.boundary_guided && opts.rewriter.region_rewrite)
+            throw UsageError("select --boundary-guided or --rewrite-regions");
+        if (auto v = args.get("--rewrite-classes")) opts.rewriter.classes = *v;
         opts.json = args.has("--json");
         opts.quiet = args.has("--quiet");
         if (auto v = args.get("--method")) opts.method = parse_method(*v);
@@ -247,13 +263,15 @@ namespace qcanopy::cli {
             opts.rewrite = parse_rewrite(*v);
         } else if (args.has("--no-rewrite")) {
             opts.rewrite = RewriteMode::Off;
-        } else if (opts.rewriter.overlap) {
+        } else if (opts.rewriter.overlap || opts.rewriter.boundary_guided || opts.rewriter.region_rewrite || !opts.rewriter.classes.empty()) {
             opts.rewrite = RewriteMode::On;
         }
 
         if (opts.json && opts.quiet) throw UsageError("--json and --quiet cannot be combined");
         if (opts.rewriter.overlap && opts.rewrite == RewriteMode::Off)
             throw UsageError("--overlap needs the rewriter; drop --no-rewrite / --rewrite off");
+        if ((opts.rewriter.boundary_guided || opts.rewriter.region_rewrite || !opts.rewriter.classes.empty()) && opts.rewrite == RewriteMode::Off)
+            throw UsageError("rewriter options need rewriting; drop --no-rewrite / --rewrite off");
         if (opts.count == 0) throw UsageError("--count must be at least 1");
         if (!(opts.tol > 0.0)) throw UsageError("--tol must be positive");
         return opts;

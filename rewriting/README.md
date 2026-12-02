@@ -1,148 +1,165 @@
-# DAG Rewriting Interface
+# Rewriting
 
-Standalone Python 3.9+ module; standard library only. It identifies equivalent
-boundary regions without changing the input DAG or expanding the fixed class
-library. No simulator, CUDA, C++ build, or package installation is required.
+DAG rewriting for circuit-pair equivalence checking and single-circuit simulation.
+The two tasks use separate interfaces and optimization objectives.
 
-## Workflow
+| Task | Native CLI | Python API | Output |
+|---|---|---|---|
+| Pair equivalence | `qcanopy check`, `qcanopy rewrite prove` | `rewriting.equivalence.compare_dags` | Boundary-cancellation proof and residual circuits |
+| Single-circuit simulation | `qcanopy sim --reuse-prefix` | `rewriting.single.plan_reuse` | Local execution blocks and shared prefix-state plan |
 
-```text
-Input DAG → remove SWAPs and retain mapping → rewriting analysis → results
-                                             ├─ fixed equivalence templates
-                                             ├─ parametric identity relations
-                                             └─ optional overlap search
-```
+Features include SWAP removal with output-wire mappings, exact parameter
+canonicalization, verified equivalence-class matching, inverse identities,
+optional overlap matching, and multithreaded C++ region rewriting.
 
-Exact inverse relations are identity equivalences within this rewriting model,
-not a separate user-facing optimization service. Current routing of these rules
-is described below; not every rule type is yet exposed by both analysis paths.
+## Build
 
-## Run from the QCanopy repository root
+Requires Python 3.9+, CMake 3.18+, and a C++17 compiler. Python uses the standard
+library. The region backend uses C++ threads and is built with the native CLI.
 
 ```sh
-# Remove explicit SWAPs and retain the output permutation.
-python3 rewriting/run.py remove-swaps --dag rewriting/examples/swaps.json \
-  -o generated/rewrite/swaps.json
-
-# Full pipeline: remove SWAPs, then classify the core DAG. Overlap is OFF.
-python3 rewriting/run.py classify --dag rewriting/examples/circuit.json \
-  -o generated/rewrite/off.json
-
-# ON: a small fixture that demonstrates partial-overlap candidates.
-python3 rewriting/run.py classify --dag rewriting/examples/overlap-circuit.json \
-  --classes rewriting/examples/overlap-classes.json \
-  --enable-overlap -o generated/rewrite/on.json
-
-# Compare two circuits: common-boundary cancellation and residual proof.
-python3 rewriting/run.py pair --left rewriting/examples/pair-a.json \
-  --right rewriting/examples/pair-b.json --enable-overlap \
-  -o generated/rewrite/pair.json
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
 ```
 
-The default is `rules/verified/classes.phase.json` (1,356 classes / 3,516 members).
-Use `--classes PATH` to supply another library. Paths to inputs/outputs are relative
-to the working directory; the default library path is relative to this module.
-Omit `-o` to print JSON. Exit codes: **0** completed classification / proved pair;
-**2** partial classification or inconclusive pair; **1** input/IO error.
-A completed classification does **not** mean all gates matched.
+Run the following commands from the repository root. See the
+[root README](../README.md) for simulator backends and build options.
 
-For generator JSON IR v1, add `--input-format qcanopy-ir` to any command. This
-adapter constructs per-wire DAG edges and preserves parameters; it does not
-parse QASM. Generic matrix gates are retained as opaque, exact entry tokens,
-without inferring named-gate equivalence or inverse relations. There are no
-in-process bindings to the C++ `qcanopy::CircuitDAG` yet: exchange JSON or use the
-Python DAG directly. This module does not change the existing C++ rewrite passes.
+## Circuit-pair equivalence
 
-## Python API
+```sh
+# Guided boundary rewriting, followed by the native residual checker.
+build/src/cli/qcanopy check a.qasm b.qasm --boundary-guided --overlap --json
 
-From the repository root:
+# Rewrite B's local DAG regions toward A, then cancel common boundaries.
+build/src/cli/qcanopy check a.qasm b.qasm --rewrite-regions \
+  --rewrite-threads 4 --overlap --json
+
+# Return the rewrite proof and residuals without simulation.
+build/src/cli/qcanopy rewrite prove rewriting/examples/guided-a.qasm \
+  rewriting/examples/guided-b.qasm --boundary-guided --overlap --json
+```
+
+Guided matching indexes fixed class members at the pair's prefix and suffix.
+Region rewriting partitions B, contracts matching local structures toward A's
+operator vocabulary, repairs partition boundaries, and runs guided cancellation.
+Region workers search and independently validate their witnesses in C++.
+Both modes use the compact verified catalog by default. The original matcher
+remains available with `--rewrite on` and optional `--overlap`.
+
+| Option | Meaning |
+|---|---|
+| `--boundary-guided` | Global guided boundary matching |
+| `--rewrite-regions` | Local region rewriting followed by guided matching |
+| `--rewrite-threads N` | Region search workers, 1–64; default 1; requires `--rewrite-regions` |
+| `--overlap` | Enable overlap matching; guided matching may consume part of a stored member |
+| `--rewrite-classes FILE` | Supply a verified class catalog |
+| `--threads N` | Simulator CPU threads; independent of rewrite workers |
+
+Select either guided or regional rewriting. Both imply `--rewrite on` unless an
+explicit rewrite policy is supplied. Without these options, the existing
+`check` automatic cost policy selects whether to rewrite.
+
+Pair rewriting permits global-phase differences. Equal final SWAP mappings allow
+comparison of SWAP-free cores; otherwise the original layouts are retained.
+A complete proof has empty residuals. An `inconclusive` rewrite result sends the
+residual pair to the checker. The native checker retains its original-pair phase
+measurement and its selected exact or stimulus-based checking method.
+
+## Single-circuit simulation
+
+```sh
+build/src/cli/qcanopy sim circuit.qasm --reuse-prefix --overlap --json
+
+# Execute the bundled small reuse example without the cost-admission threshold.
+build/src/cli/qcanopy sim rewriting/examples/reuse.qasm \
+  --reuse-prefix --reuse-force --overlap --device cpu --json
+```
+
+The planner selects wire-disjoint local execution blocks and shared prefixes
+within them. For blocks `A+r1`, `A+r2`, and `A+r3`, the executor computes A's
+small state once, copies it, and executes each continuation. Selection balances
+saved gate applications against state-copy and cache costs.
+
+Reuse requires all-zero input and preserves phase and output-wire mapping.
+Local states execute on the CPU; the full-state remainder uses the selected
+simulator backend. JSON includes planning time, execution time,
+`seed_computations`, `seed_cache_hits`, and `reused_gate_applications`.
+
+| Option | Meaning |
+|---|---|
+| `--reuse-prefix` | Enable cost-gated local prefix planning and execution |
+| `--reuse-force` | Bypass the planning/execution admission threshold |
+| `--reuse-no-cache` | Execute the same plan while recomputing shared seeds |
+| `--reuse-mode local` | Execute local blocks without selecting shared prefix seeds |
+
+Pair cancellation and `--rewrite-threads` belong to the pair interface. They do
+not configure the single-circuit reuse planner.
+
+## DAG and Python interfaces
+
+```sh
+python3 rewriting/run.py remove-swaps --dag circuit.json -o generated/swaps.json
+python3 rewriting/run.py pair --left a.json --right b.json \
+  --boundary-guided --enable-overlap -o generated/pair.json
+python3 rewriting/run.py pair --left a.json --right b.json \
+  --region-rewrite --region-threads 4 --enable-overlap \
+  -o generated/pair-regions.json
+python3 rewriting/run.py plan-reuse --dag circuit.json --enable-overlap \
+  -o generated/reuse.json
+```
+
+Input is `qdag/1`; use `--input-format qcanopy-ir` for native JSON IR v1.
+SWAP removal returns `core_dag` and `output_wire_to_core`. Pair output is
+`qrewrite-pair/1`; single-circuit output is `qreuse-plan/1`.
+The Python interfaces return plans and proofs; native `check` and `sim` execute
+them. See [JSON contracts](docs/interface.md) for fields and limits.
 
 ```python
-from rewriting import (
-    load_dag, load_default_library, analyze_dag, compare_dags,
-    remove_swaps, classify, Limits, OverlapLimits,
+from rewriting import load_dag
+from rewriting.equivalence import compare_dags, RegionLimits
+from rewriting.single import plan_reuse
+
+a, b = load_dag("a.json"), load_dag("b.json")
+pair = compare_dags(a, b, boundary_guided=True, enable_overlap=True)
+regional = compare_dags(
+    a, b, region_rewrite=True, region_threads=4, enable_overlap=True,
+    region_binary="build/src/rewrite/qcanopy_region_rewriter",
+    region_limits=RegionLimits(work_scale=8),
 )
-
-library = load_default_library()  # Load once and reuse across circuits.
-dag = load_dag("rewriting/examples/circuit.json")
-result = analyze_dag(dag, library, enable_overlap=True)
-core = result["swap_removal"]["core_dag"]         # JSON-compatible DAG
-mapping = result["swap_removal"]["output_wire_to_core"]
-labels = result["classification"]
-
-# If the caller already removed SWAPs, call the matcher directly.
-prepared = remove_swaps(dag)
-labels = classify(prepared.core_dag, library, enable_overlap=False)
-
-# Optional pair checker: use equivalence rules to prove the remaining difference.
-a = load_dag("rewriting/examples/pair-a.json")
-b = load_dag("rewriting/examples/pair-b.json")
-proof = compare_dags(a, b, library, enable_overlap=True)
-print(proof["proof"]["verdict"])
+single = plan_reuse(a, enable_overlap=True)
 ```
 
-## Output
+Exact matching canonicalizes equivalent arithmetic spellings, numeric/string
+zero, fractions, and pi expressions. Approximate angular normalization requires
+an explicit Python tolerance and produces an error ledger; the native checker
+accepts exact rewrite results only. `check --tol` controls numerical checking,
+not rewrite normalization. Single-state reuse uses an exact-unitary catalog;
+pair rewriting uses a catalog permitting global-phase differences.
 
-- **Single circuit:** `swap_removal` contains the core DAG and final output-wire
-  mapping; `classification` contains class/member matches, gate tags, links,
-  boundary regions, and shared-composition groups. ON adds proof-backed local
-  `rewrite_candidates`, separately from original-DAG tags.
-- **Circuit pair:** both SWAP-removal results, a mapping policy, proof steps,
-  residual DAGs, and verdict `equivalent_up_to_global_phase` or `inconclusive`.
-  Inconclusive does not mean non-equivalent. If output mappings differ, the
-  checker retains the original SWAPs rather than comparing cores unsafely.
+Environment variables: `QCANOPY_PYTHON` selects the Python interpreter,
+`QCANOPY_REWRITER` selects the directory containing `run.py`, and
+`QCANOPY_REGION_REWRITER` selects the compiled region executable. Python callers
+using a nonstandard build directory can pass `region_binary` explicitly.
 
-Keep the mapping with the core: `output_wire_to_core[q] = k` means original output
-wire q is core wire k. Qubit 0 is the least significant bit. Groups can overlap;
-matching every gate alone is not a whole-circuit equivalence proof.
-See [JSON schemas, mapping, and output fields](docs/interface.md).
+## Source layout
 
-## How rewriting works
+- `equivalence.py`, `single.py`: public task-specific Python interfaces.
+- `prefix_classifier/`: DAG matching, normalization, SWAP mapping, proof replay,
+  region planning, and state-reuse planning.
+- `rules/`: verified exact and phase-equivalent catalogs; `rules/compiler/` also
+  provides the reproducible compact pair catalog.
+- `src/rewrite/region_*.{hpp,cpp}`: threaded fixed-rule search and native validation.
+- `src/cli/rewriter.cpp`: JSON bridge between the native CLI and Python.
+- `include/qcanopy/reuse.hpp`, `src/sim/reuse.cpp`: native prefix-state executor.
 
-- **Fixed equivalence templates:** match member DAGs with ordered ports,
-  dependencies, and exact parameter bindings; link compatible occurrences into
-  larger boundary regions. Class/member definitions stay fixed while occurrence
-  and link records grow within budgets.
-- **Parametric identity relations:** recognize `G G† = I` and reversed inverse
-  groups using `inverse.identity/v1`. A specialized matcher checks exact parameter
-  relations and per-wire adjacency, avoiding enumeration of every angle or group.
-  These are equivalence-rule proofs, not an independent optimization model.
-- **Optional overlap:** temporarily substitute a member in a small window, then
-  check a second rule that partially overlaps the replacement. OFF skips this
-  search; ON enables it. Arbitrary-depth nesting and full saturation are not implemented.
-
-**Current integration:** the pair checker consumes identity-rule certificates in
-both OFF and ON, alongside structural boundary cancellation and fixed-library
-proofs. Single-circuit classification does not yet expose these parametric
-identity matches in its tags/candidates. Unifying that output remains pending.
-
-## Current scope
-
-**Simulator integration remains future work:** no cost-based extraction, reuse
-scheduling, GPU execution, or measured simulation speedup. The default library
-allows global phase differences without tracking relative phase factors; class
-matches therefore do not promise bit-identical complex state vectors. Suffix
-operator matches also do not establish reusable zero-input states.
-
-## Files and checks
-
-| Path | Purpose |
-|---|---|
-| `run.py`, `prefix_classifier/pipeline.py` | CLI and composed team-facing APIs |
-| `prefix_classifier/model.py`, `qcanopy.py` | Validated DAG/library schemas and generator IR adapter |
-| `prefix_classifier/swaps.py` | SWAP elision and output mapping |
-| `prefix_classifier/engine.py`, `inverse.py`, `inverse_schemas.json`, `overlap.py` | Equivalence-rule matching: fixed templates, parametric identities, and optional overlap |
-| `prefix_classifier/pair.py` | Consume rule proofs to cancel common boundaries and check residuals |
-| `rules/verified/` | Fixed libraries, provenance, verification tools, and source licenses |
-| `examples/`, `tests/` | Small inputs and correctness/integration tests |
+## Tests
 
 ```sh
-(cd rewriting && python3 -m unittest discover -s tests -v)
-# Optional: independently recheck every member of the default library.
-python3 rewriting/rules/verified/verify.py \
-  --library rewriting/rules/verified/classes.phase.json
-```
+ctest --test-dir build --output-on-failure
 
-See [rule sources and verification](rules/verified/README.md). Benchmark datasets,
-profiling outputs, plots, and machine-specific build files are intentionally not
-part of this module.
+# Run Python tests independently, including the compiled region backend.
+PYTHONPATH=rewriting \
+QCANOPY_REGION_REWRITER="$PWD/build/src/rewrite/qcanopy_region_rewriter" \
+python3 -m unittest discover -s rewriting/tests
+```

@@ -3,7 +3,9 @@
 #include "json.hpp"                // src/generator: private strict JSON reader
 #include "qcanopy/dataset_io.hpp"  // write_ir
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdlib>
 #include <functional>
 #include <filesystem>
@@ -21,6 +23,7 @@
 #include <fcntl.h>
 #include <spawn.h>
 #include <sys/wait.h>
+#include <unistd.h>
 extern char** environ;
 #endif
 
@@ -48,7 +51,7 @@ namespace qcanopy::cli {
 
         // A qdag/1 residual as an IR circuit, in a topological order of its per-wire edges
         // (ties broken by node order, so an already ordered DAG is kept as is).
-        Circuit residual_to_circuit(const json::Value& dag, int n) {
+        Circuit residual_to_circuit(const json::Value& dag, int n, std::vector<std::string>* ordered_ids = nullptr) {
             if (dag.field("num_qubits").integer(kMaxQubits) != n)
                 throw RewriterError("residual has a different qubit count");
             const auto& nodes = dag.field("nodes").items();
@@ -58,11 +61,13 @@ namespace qcanopy::cli {
             index.reserve(nodes.size());
             for (const auto& node : nodes) {
                 const std::string& op = node.field("op").str();
-                const GateKind kind = kind_for(op);
+                const bool matrix = op == "unitary_1q" || op == "unitary_2q";
+                const GateKind kind = matrix ? (op == "unitary_1q" ? GateKind::U1Q : GateKind::U2Q) : kind_for(op);
                 const auto& gi = info(kind);
                 const auto& qs = node.field("qubits").items();
                 const auto& ps = node.field("params").items();
-                if (qs.size() != gi.nq || ps.size() != gi.nparams)
+                const std::size_t expected_params = matrix ? (gi.nq == 1 ? 8 : 32) : gi.nparams;
+                if (qs.size() != gi.nq || ps.size() != expected_params)
                     throw RewriterError("residual gate '" + op + "' has the wrong arity");
                 std::array<uint8_t, 2> q{};
                 std::array<double, 3> p{};
@@ -70,11 +75,20 @@ namespace qcanopy::cli {
                 for (std::size_t i = 0; i < ps.size(); ++i) {
                     if (ps[i].type != json::Value::Number)
                         throw RewriterError("residual gate '" + op + "' has a symbolic parameter");
-                    p[i] = ps[i].real();
+                    if (!std::isfinite(ps[i].real())) throw RewriterError("residual parameter is not finite");
+                    if (!matrix) p[i] = ps[i].real();
                 }
                 if (!index.emplace(node.field("id").str(), gates.size()).second)
                     throw RewriterError("residual has two gates with id '" + node.field("id").str() + "'");
-                gates.push_back(gi.nq == 1 ? make_gate(kind, q[0], p) : make_gate(kind, q[0], q[1]));
+                if (matrix) {
+                    std::array<cplx, 16> values{};
+                    for (std::size_t i = 0; i < ps.size()/2; ++i) values[i] = {ps[2*i].real(), ps[2*i+1].real()};
+                    if (gi.nq == 1) {
+                        std::array<cplx, 4> one{};
+                        std::copy_n(values.begin(), 4, one.begin());
+                        gates.push_back(make_unitary_1q(q[0], one));
+                    } else gates.push_back(make_unitary_2q(q[0], q[1], values));
+                } else gates.push_back(gi.nq == 1 ? make_gate(kind, q[0], p) : make_gate(kind, q[0], q[1]));
             }
 
             // A hash lookup: a linear scan here made residuals of 10^5 gates take minutes.
@@ -97,6 +111,7 @@ namespace qcanopy::cli {
                 const std::size_t i = ready.top();
                 ready.pop();
                 c.add(gates[i]);
+                if (ordered_ids) ordered_ids->push_back(nodes[i].field("id").str());
                 for (const std::size_t t : succ[i]) if (!--indegree[t]) ready.push(t);
             }
             if (c.size() != gates.size()) throw RewriterError("residual DAG has a cycle");
@@ -164,6 +179,8 @@ namespace qcanopy::cli {
         const char* dir = std::getenv("QCANOPY_REWRITER");
         cfg.python = py && *py ? py : QCANOPY_PYTHON_DEFAULT;
         cfg.dir = dir && *dir ? dir : QCANOPY_REWRITER_DIR;
+        const char* region = std::getenv("QCANOPY_REGION_REWRITER");
+        cfg.region_binary = region && *region ? region : QCANOPY_REGION_REWRITER_DEFAULT;
         return cfg;
     }
 
@@ -173,6 +190,11 @@ namespace qcanopy::cli {
             if (root.field("schema").str() != "qrewrite-pair/1")
                 throw RewriterError("unexpected output schema " + root.field("schema").str());
             const json::Value& proof = root.field("proof");
+            if (root.object.count("normalization")) {
+                const auto& exact = root.field("normalization").field("exact");
+                if (exact.type != json::Value::Boolean || exact.number == 0)
+                    throw RewriterError("parameter-tolerant rewriting requires an error-budget-aware checker; checking original circuits instead");
+            }
             const std::string& verdict = proof.field("verdict").str();
             if (verdict != "equivalent_up_to_global_phase" && verdict != "inconclusive")
                 throw RewriterError("unexpected verdict " + verdict);
@@ -190,8 +212,15 @@ namespace qcanopy::cli {
             if (out.proved && (out.residual_gates_left || out.residual_gates_right))
                 throw RewriterError("proved verdict with a non-empty residual");
             if (convert_residuals) {
-                out.left = residual_to_circuit(proof.field("residual_left"), n);
-                out.right = residual_to_circuit(proof.field("residual_right"), n);
+                const bool native = root.object.count("native_residuals") != 0;
+                const auto& transport = native ? root.field("native_residuals") : proof;
+                if (native && transport.field("schema").str() != "qnative-residuals/1")
+                    throw RewriterError("unexpected native residual schema");
+                out.left = residual_to_circuit(transport.field(native ? "left" : "residual_left"), n);
+                out.right = residual_to_circuit(transport.field(native ? "right" : "residual_right"), n);
+                validate(out.left); validate(out.right);
+                if (out.proved && (out.left.size() || out.right.size()))
+                    throw RewriterError("proved verdict with non-empty native residual");
             }
             return out;
         } catch (const RewriterError&) {
@@ -225,6 +254,19 @@ namespace qcanopy::cli {
         for (const char* a : {"--input-format", "qcanopy-ir", "-o"}) args.push_back(a);
         args.push_back(out.string());
         if (cfg.overlap) args.push_back("--enable-overlap");
+        if (!cfg.classes.empty()) { args.push_back("--classes"); args.push_back(cfg.classes); }
+        if (command == "pair") {
+            args.push_back("--native-output");
+            if (cfg.boundary_guided) args.push_back("--boundary-guided");
+            if (cfg.region_rewrite) {
+                args.insert(args.end(), {"--region-rewrite", "--region-threads", std::to_string(cfg.region_threads)});
+                if (!cfg.region_binary.empty()) args.insert(args.end(), {"--region-binary", cfg.region_binary});
+            }
+        }
+        if (command == "plan-reuse") {
+            args.insert(args.end(), {"--reuse-strategy",cfg.reuse_strategy,"--semantic-policy",cfg.reuse_semantic});
+            if (cfg.force_reuse) args.insert(args.end(), {"--execution-policy","always"});
+        }
 
         // run.py: 0 completed/proved, 2 partial/inconclusive, 1 input/IO error.
         const int status = spawn_and_wait(args, err);
@@ -235,6 +277,63 @@ namespace qcanopy::cli {
         if (!fs::is_regular_file(out)) throw RewriterError("rewriter produced no output");
         return {status, read_file(out)};
 #endif
+    }
+
+    PrefixReusePlan parse_prefix_reuse_plan(std::istream& in, int n) {
+        try {
+            const auto root=json::Parser(in).parse();
+            if (root.field("schema").str()!="qreuse-plan/1" || root.field("task").str()!="single_circuit_simulation")
+                throw RewriterError("expected a single-circuit reuse plan");
+            PrefixReusePlan out;
+            const auto& stats=root.field("statistics");
+            if (stats.object.count("semantic_triggered")) {
+                const auto& value=stats.field("semantic_triggered");
+                if (value.type!=json::Value::Boolean) throw RewriterError("invalid semantic search flag");
+                out.semantic_search=value.number!=0;
+            }
+            const auto execution=root.field("execution").str();
+            if (execution=="direct") return out;
+            if (execution!="prefix" && execution!="swap_only") throw RewriterError("unknown reuse execution mode");
+            out.direct=false;
+            const auto& prep=root.field("swap_removal");
+            const auto& dag=prep.field("core_dag");
+            std::vector<std::string> order;
+            out.core=residual_to_circuit(dag,n,&order);
+            out.core.global_phase=dag.field("global_phase").real();
+            std::unordered_map<std::string,std::size_t> positions;
+            for (std::size_t i=0;i<order.size();++i) positions.emplace(order[i],i);
+            for (const auto& q:prep.field("output_wire_to_core").items()) out.output_to_core.push_back(q.integer(n-1));
+            auto ids=[&](const json::Value& value) {
+                std::vector<std::size_t> values;
+                for (const auto& id:value.items()) {
+                    const auto found=positions.find(id.str());
+                    if (found==positions.end()) throw RewriterError("reuse block names an unknown core gate");
+                    values.push_back(found->second);
+                }
+                return values;
+            };
+            for (const auto& item:root.field("blocks").items()) {
+                PrefixBlock b;
+                b.gates=ids(item.field("gate_ids"));b.key=item.field("cache_key").str();
+                for (const auto& q:item.field("qubit_map").items()) b.wires.push_back(q.integer(n-1));
+                if (item.object.count("reuse_prefix")) {
+                    const auto& seed=item.field("reuse_prefix");
+                    b.seed_gates=ids(seed.field("gate_ids"));b.seed_key=seed.field("cache_key").str();
+                    std::vector<int> wires;
+                    for (const auto& q:seed.field("qubit_map").items()) wires.push_back(q.integer(n-1));
+                    if (wires!=b.wires) throw RewriterError("seed ports differ from execution block ports");
+                }
+                out.blocks.push_back(std::move(b));
+            }
+            return out;
+        } catch (const RewriterError&) {throw;}
+        catch (const std::exception& e) {throw RewriterError(std::string("unreadable reuse plan: ")+e.what());}
+    }
+
+    PrefixReusePlan prepare_prefix_reuse(const Circuit& circuit, const RewriterConfig& cfg) {
+        const auto result=run_rewriter(cfg,"plan-reuse",{{"--dag",&circuit}});
+        std::istringstream in(result.output);
+        return parse_prefix_reuse_plan(in,circuit.n);
     }
 
     PairProof prove_pair(const Circuit& a, const Circuit& b, const RewriterConfig& cfg, bool convert_residuals) {
