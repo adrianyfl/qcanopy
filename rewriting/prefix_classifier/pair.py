@@ -44,9 +44,10 @@ def _same(a,b):
     return a.op==b.op and a.qubits==b.qubits and len(a.params)==len(b.params) and all(param_equal(x,y) for x,y in zip(a.params,b.params))
 
 
-def _peel(a,b,trace):
+def _peel(a,b,trace,prefix_qubits=None,suffix_qubits=None):
     removed=0
     for side in ('prefix','suffix'):
+        allowed=prefix_qubits if side=='prefix' else suffix_qubits
         ends_a=a.head if side=='prefix' else a.tail
         ends_b=b.head if side=='prefix' else b.tail
         todo=deque(range(a.dag.num_qubits));pairs=[]
@@ -54,6 +55,7 @@ def _peel(a,b,trace):
             q=todo.popleft();x,y=ends_a[q],ends_b[q]
             if x is None or y is None:continue
             ga,gb=a.dag.by_id[x],b.dag.by_id[y]
+            if allowed is not None and not set(ga.qubits)<=allowed:continue
             if any(ends_a[w]!=x for w in ga.qubits) or any(ends_b[w]!=y for w in gb.qubits):continue
             if not _same(ga,gb):continue
             a.remove([x]);b.remove([y]);pairs.append([x,y]);todo.extend(ga.qubits);removed+=2
@@ -61,10 +63,25 @@ def _peel(a,b,trace):
     return removed
 
 
-def structural_peel(left,right):
+def structural_peel(left,right,*,prefix_qubits=None,suffix_qubits=None):
+    """Cancel identical pair boundaries, optionally restricting safe wire sets.
+
+    Callers handling fixed-zero ancillary inputs or ignored outputs must restrict
+    cancellation to boundaries where the shared operation is invertible on the
+    compared input/output space. Masks are conservative caller-supplied sets;
+    all operands of a removed gate must be allowed. Defaults retain the original
+    unrestricted, common-coordinate unitary behavior.
+    """
     if left.num_qubits!=right.num_qubits:raise ValueError('pair qubit counts differ')
+    masks=[]
+    for mask in (prefix_qubits,suffix_qubits):
+        if mask is None:masks.append(None);continue
+        mask=set(mask)
+        if any(type(q) is not int or q<0 or q>=left.num_qubits for q in mask):
+            raise ValueError('invalid boundary qubit mask')
+        masks.append(mask)
     a,b=_Frontier(left),_Frontier(right);trace=[]
-    _peel(a,b,trace)
+    _peel(a,b,trace,*masks)
     return dict(left=a.snapshot(),right=b.snapshot(),trace=trace,
                 removed=len(left.nodes)+len(right.nodes)-len(a.active)-len(b.active),
                 equivalent=not a.active and not b.active)
@@ -88,7 +105,7 @@ def _certificates(result,side):
     return out
 
 
-def _semantic_step(a,b,library,limits,trace,statistics,deadline):
+def _semantic_step(a,b,library,limits,trace,statistics,deadline,prefix_qubits=None,suffix_qubits=None):
     dags=[a.snapshot(),b.snapshot()];results=[]
     for label,d in zip(('A','B'),dags):
         if not d.nodes:results.append(None);continue
@@ -106,6 +123,10 @@ def _semantic_step(a,b,library,limits,trace,statistics,deadline):
                     (a,b)[idx].remove(cert['region']['gate_ids'])
                     trace.append(dict(kind='library_identity',side=side,circuit=('A','B')[idx],certificate=cert))
                     return True
+        allowed=prefix_qubits if side=='prefix' else suffix_qubits
+        if allowed is not None:
+            certs=[[pair for pair in matches if set(pair[1]['region']['qubit_map'])<=allowed]
+                   for matches in certs]
         index={key:cert for key,cert in certs[1]}
         for key,ca in sorted(certs[0],key=lambda x:-len(x[1]['region']['gate_ids'])):
             cb=index.get(key)
@@ -127,10 +148,11 @@ def _inverse_pass(left,right):
     return dags[0],dags[1],proof
 
 
-def _base_proof(left,right,library,limits,deadline,max_rounds=32,enable_inverse=True):
+def _base_proof(left,right,library,limits,deadline,max_rounds=32,enable_inverse=True,
+                prefix_qubits=None,suffix_qubits=None):
     a,b=_Frontier(left),_Frontier(right);trace=[];statistics=[]
     for _ in range(max_rounds):
-        _peel(a,b,trace)
+        _peel(a,b,trace,prefix_qubits,suffix_qubits)
         if not a.active and not b.active:return True,a.snapshot(),b.snapshot(),trace,statistics
         if time.perf_counter()>=deadline:break
         if enable_inverse:
@@ -138,27 +160,58 @@ def _base_proof(left,right,library,limits,deadline,max_rounds=32,enable_inverse=
             if extra:
                 a,b=_Frontier(na),_Frontier(nb);trace.extend(extra)
                 continue
-        if not _semantic_step(a,b,library,limits,trace,statistics,deadline):break
+        if not _semantic_step(a,b,library,limits,trace,statistics,deadline,prefix_qubits,suffix_qubits):break
     return False,a.snapshot(),b.snapshot(),trace,statistics
 
 
 def prove_pair(left,right,library,limits=None,overlap_limits=None,*,enable_overlap=False,
                base_seconds=6,overlap_seconds=8,max_alternatives=32,max_residual_gates=128,on_base=None,
-               enable_inverse=True):
+               enable_inverse=True,prefix_qubits=None,suffix_qubits=None,retain_partial_overlap=False,
+               parameter_tolerance=None,boundary_guided=False):
     """Proof-first comparison on fixed physical wires, allowing global phase.
 
     Pair extraction is conservative: equal class/composition payload AND equal
     ordered physical ports. Unresolved pairs are never labeled non-equivalent.
     ON explores existing proof-backed overlap alternatives, then retries OFF.
+    Boundary masks have the same conservative caller contract as structural_peel.
+    retain_partial_overlap optionally extracts a certified smaller residual even
+    if the whole pair remains inconclusive; it does not assert equivalence.
     """
+    if parameter_tolerance is not None:
+        from .normalization import normalize_inputs
+        dags,library,audit=normalize_inputs((left,right),library,parameter_tolerance)
+        result=prove_pair(*dags,library,limits,overlap_limits,enable_overlap=enable_overlap,
+            base_seconds=base_seconds,overlap_seconds=overlap_seconds,max_alternatives=max_alternatives,
+            max_residual_gates=max_residual_gates,on_base=on_base,enable_inverse=enable_inverse,
+            prefix_qubits=prefix_qubits,suffix_qubits=suffix_qubits,retain_partial_overlap=retain_partial_overlap,
+            boundary_guided=boundary_guided)
+        result['normalization']=audit
+        result['normalized_verdict']=result['verdict']
+        if not audit['exact'] and result['verdict']=='equivalent_up_to_global_phase':
+            result['verdict']='equivalent_with_parameter_error'
+        return result
     if left.num_qubits!=right.num_qubits:raise ValueError('pair qubit counts differ')
     if type(enable_inverse) is not bool:raise ValueError('enable_inverse must be boolean')
+    if type(retain_partial_overlap) is not bool:raise ValueError('retain_partial_overlap must be boolean')
+    if type(boundary_guided) is not bool:raise ValueError('boundary_guided must be boolean')
+    prefix_qubits=None if prefix_qubits is None else set(prefix_qubits)
+    suffix_qubits=None if suffix_qubits is None else set(suffix_qubits)
+    if boundary_guided:
+        from .boundary_links import BoundaryRuleIndex,match_boundary_links
+        result=match_boundary_links(left,right,BoundaryRuleIndex(library),allow_partial=enable_overlap,
+            allow_nested=False,seconds=base_seconds+(overlap_seconds if enable_overlap else 0),
+            prefix_qubits=prefix_qubits,suffix_qubits=suffix_qubits,enable_inverse=enable_inverse)
+        result.update(base_seconds=result['statistics']['seconds'],overlap_seconds=0,
+            base_proved=result['verdict']=='equivalent_up_to_global_phase',overlap_attempted=enable_overlap,
+            overlap_accepted=bool(result['statistics'].get('partial_links',0) or result['statistics'].get('nested_folds',0)))
+        if on_base:on_base(dict(result))
+        return result
     limits=limits or Limits(max_qubits=3,max_gates=16,max_matches=10000,max_regions=20000,
                            max_match_attempts=1000000,time_limit_seconds=2)
     overlap_limits=overlap_limits or OverlapLimits(max_qubits=3,max_original_gates=12,
         max_virtual_gates=16,max_members_per_class=8,max_views_per_match=24,max_views=3000,
         max_candidates=1000,max_match_attempts=1000000,time_limit_seconds=2)
-    started=time.perf_counter();plain=structural_peel(left,right)
+    started=time.perf_counter();plain=structural_peel(left,right,prefix_qubits=prefix_qubits,suffix_qubits=suffix_qubits)
     if enable_inverse:
         # Linear cancellation runs before the residual-size search cap, so a
         # long G G† need not be enumerated as a large library pattern.
@@ -171,7 +224,8 @@ def prove_pair(left,right,library,limits=None,overlap_limits=None,*,enable_overl
         if on_base:on_base(dict(row))
         return row
     deadline=started+base_seconds
-    ok,a,b,proof,stats=_base_proof(plain['left'],plain['right'],library,limits,deadline,enable_inverse=enable_inverse)
+    ok,a,b,proof,stats=_base_proof(plain['left'],plain['right'],library,limits,deadline,enable_inverse=enable_inverse,
+                                prefix_qubits=prefix_qubits,suffix_qubits=suffix_qubits)
     proof=plain['trace']+proof
     base_time=time.perf_counter()-started
     row=dict(verdict='equivalent_up_to_global_phase' if ok else 'inconclusive',base_proved=ok,
@@ -181,6 +235,7 @@ def prove_pair(left,right,library,limits=None,overlap_limits=None,*,enable_overl
     if on_base:on_base(dict(row))
     if ok or not enable_overlap:return row
     ov_start=time.perf_counter();deadline=ov_start+overlap_seconds;metadata=[];examined=0
+    best_size=len(a.nodes)+len(b.nodes);accepted=False;trial_statistics=[]
     for index,d in enumerate((a,b)):
         if not d.nodes:continue
         left_seconds=deadline-time.perf_counter()
@@ -200,13 +255,19 @@ def prove_pair(left,right,library,limits=None,overlap_limits=None,*,enable_overl
             alt=CircuitDAG.from_dict(c['alternative_dag'])
             changed,_=_replace(d,c['original_gate_ids'],SimpleNamespace(dag=alt),tuple(c['qubit_map']),{},'@pair:')
             na,nb=(changed,b) if index==0 else (a,changed)
-            success,ra,rb,newproof,extra=_base_proof(na,nb,library,limits,deadline,enable_inverse=enable_inverse)
-            if success:
-                row.update(verdict='equivalent_up_to_global_phase',proof=proof+[
+            success,ra,rb,newproof,extra=_base_proof(na,nb,library,limits,deadline,enable_inverse=enable_inverse,
+                                                  prefix_qubits=prefix_qubits,suffix_qubits=suffix_qubits)
+            size=len(ra.nodes)+len(rb.nodes)
+            trial_statistics.append(dict(candidate=c['id'],circuit=('A','B')[index],residual_gates=size,
+                                         success=success,base_statistics=extra))
+            if success or (retain_partial_overlap and size<best_size):
+                row.update(verdict='equivalent_up_to_global_phase' if success else 'inconclusive',proof=proof+[
                     dict(kind='overlap_substitution',circuit=('A','B')[index],candidate=c)]+newproof,
                     residual_left=ra.to_dict(),residual_right=rb.to_dict())
-                ok=True;break
+                best_size=size;accepted=True
+                if success:ok=True;break
         if ok or examined>=max_alternatives:break
     row.update(overlap_attempted=True,overlap_seconds=time.perf_counter()-ov_start,
-               overlap_statistics=metadata,alternatives_examined=examined)
+               overlap_statistics=metadata,alternatives_examined=examined,
+               overlap_accepted=accepted,overlap_trial_statistics=trial_statistics)
     return row

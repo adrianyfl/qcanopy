@@ -42,9 +42,10 @@ namespace qcanopy::cli {
         double gpu_startup = 0.15;
         double gpu_probe = 0.065;
 
-        // Python pair rewriter: start-up, plus a cost per gate of both circuits.
-        double rewriter_start = 0.4;
-        double rewriter_per_gate = 8.3e-5;
+        // Python pair rewriter (guided mode): start-up, plus a cost per gate of both circuits.
+        // Measured by `qcanopy calibrate` on the 9700X: 2k gates 0.42 s, 20k 2.2 s, 100k 12.0 s.
+        double rewriter_start = 0.2;
+        double rewriter_per_gate = 1.1e-4;
     };
 
     // What identifies a machine for a profile, plus what calibrate records about it.

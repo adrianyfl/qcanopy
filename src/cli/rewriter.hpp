@@ -2,7 +2,7 @@
 //
 // The rewriting module has no in-process C++ bindings, so this runs
 //
-//     <python> <dir>/run.py pair --left A.json --right B.json --input-format qcanopy-ir -o out.json
+//     <python> <dir>/run.py pair --left A.json --right B.json --input-format qcanopy-ir --native-output -o out.json
 //
 // as a child process (no shell), exchanging circuits as JSON IR v1 (dataset_io.hpp, write_ir).
 // run_rewriter() runs any run.py command the same way (`qcanopy rewrite classify` uses it).
@@ -13,12 +13,14 @@
 //    Every step replaces a region by one equal to it UP TO PHASE, so A ~ B iff residual_A ~
 //    residual_B, but the phase between A and B is NOT tracked: residual global phases are
 //    meaningless and are set to 0 here.
+//    The symbolic proof DAGs remain unchanged. A separate numerical native_residuals
+//    object lowers library gates to the simulator basis and preserves opaque matrices.
 //
 // 2. Coordinates. If the prover compared SWAP-free cores (layout.cores_used), both residuals
 //    are on core wires with the same final permutation, so the equivalence above still holds.
 //
 // 3. Failure. Any problem (no interpreter, prover error, unexpected output, or a residual
-//    gate the IR cannot represent, e.g. a library gate introduced with --overlap) throws
+//    gate with no verified native lowering, or approximate parameter normalization) throws
 //    RewriterError. Callers should then fall back to checking the original circuits.
 //
 // Only implemented on POSIX systems; elsewhere prove_pair() always throws RewriterError.
@@ -26,8 +28,10 @@
 #pragma once
 
 #include "qcanopy/ir.hpp"
+#include "qcanopy/reuse.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <iosfwd>
 #include <stdexcept>
 #include <string>
@@ -41,14 +45,41 @@ namespace qcanopy::cli {
         using std::runtime_error::runtime_error;
     };
 
+    // Which pair prover run.py uses (--rewrite-mode). On the benchmark pairs guided proved
+    // exactly what the original proved, about twice as fast (its search after peeling is 0.25 s
+    // instead of 6 s), so it is the default. Regions left random pairs the other two prove.
+    enum class RewriterMode : uint8_t {
+        Original,   // the original matcher and class catalog
+        Guided,     // fixed-member frontier links (--boundary-guided), compact compiler catalog
+        Regions,    // C++ region search toward A, then guided cancellation (--region-rewrite)
+    };
+    const char* rewriter_mode_name(RewriterMode mode);   // "original" | "guided" | "regions"
+
     struct RewriterConfig {
         std::string python;       // interpreter (looked up on PATH if it has no '/')
         std::string dir;          // directory holding run.py
-        bool overlap = false;     // pass --enable-overlap
+        bool overlap = false;     // pass --enable-overlap (guided: may consume part of a member)
+        RewriterMode mode = RewriterMode::Guided;
+        int region_threads = 1;   // region search workers (Regions only)
+        std::string region_binary;
+        std::string classes;      // optional --classes catalog (empty selects the Python default)
+        std::string reuse_strategy = "balanced"; // single-circuit planner only
+        std::string reuse_semantic = "auto";
+        bool force_reuse = false;
     };
 
     // $QCANOPY_PYTHON and $QCANOPY_REWRITER if set, else the paths found at configure time.
     RewriterConfig default_rewriter_config();
+
+    class Args;   // common.hpp
+
+    // Applies the pair-prover options shared by `check` and `rewrite prove` to cfg:
+    // --rewrite-mode original|guided|regions, its aliases --boundary-guided (guided) and
+    // --rewrite-regions (regions), --rewrite-threads N (regions only, 1..64), --overlap and
+    // --rewrite-classes FILE. Returns true if an option that asks for rewriting was given
+    // (--overlap, an alias, or --rewrite-classes; --rewrite-mode only picks the prover).
+    // Throws UsageError for conflicting or invalid values.
+    bool apply_rewriter_args(const Args& args, RewriterConfig& cfg);
 
     struct PairProof {
         bool proved = false;          // verdict was equivalent_up_to_global_phase
@@ -81,5 +112,9 @@ namespace qcanopy::cli {
     // RewriterError on any other exit status or if the rewriter cannot be started.
     RewriterRun run_rewriter(const RewriterConfig& cfg, const std::string& command,
                              const std::vector<std::pair<std::string, const Circuit*>>& inputs);
+
+    // Single-circuit planning is distinct from pair cancellation. Preserves global phase.
+    PrefixReusePlan parse_prefix_reuse_plan(std::istream& json, int n);
+    PrefixReusePlan prepare_prefix_reuse(const Circuit& circuit, const RewriterConfig& cfg);
 
 } // namespace qcanopy::cli

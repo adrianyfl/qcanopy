@@ -129,8 +129,8 @@ namespace qcanopy::cli {
         return m.gpu_startup + m.gpu_per_check + work * (m.gpu_per_gate + amps * m.gpu_per_gate_amp);
     }
 
-    bool gpu_worth_probing(const CostModel& m, double cpu_seconds) {
-        return cpu_seconds > m.gpu_startup + m.gpu_per_check + m.gpu_probe;
+    bool gpu_worth_probing(const CostModel& m, double cpu_seconds, double gpu_seconds) {
+        return cpu_seconds - gpu_seconds > m.gpu_probe;
     }
 
     int choose_threads(int threads_opt, const CostModel& m) {

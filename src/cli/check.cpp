@@ -24,8 +24,9 @@ namespace qcanopy::cli {
         "By default every choice below is made from the circuits' size: the Choi check when it\n"
         "is cheap (small circuits; exact), otherwise 2 Haar-random states; the CPU or GPU,\n"
         "whichever is predicted faster (CUDA start-up included); and the rewriter only when a\n"
-        "proof would save at least twice the rewriter's predicted time. A check that cannot fit\n"
-        "in memory fails at once.\n"
+        "proof would save at least twice the rewriter's predicted time, or when simulating\n"
+        "would not fit in memory (then only a proof gives a verdict). With --rewrite off, a\n"
+        "check that cannot fit in memory fails at once.\n"
         "\n"
         "  --method M        auto (default), choi (exact; one run on 2n qubits, so n <= 16), or\n"
         "                    states (the input states below).\n"
@@ -47,17 +48,30 @@ namespace qcanopy::cli {
         "  --no-profile      Use the built-in cost model.\n"
         "  --rewrite MODE    Run the rewriter first: auto (default), on, or off.\n"
         "  --no-rewrite      Same as --rewrite off.\n"
-        "  --overlap         Let the rewriter try overlapping rule substitutions (slower); implies\n"
-        "                    --rewrite on unless --rewrite is given.\n"
+        "  --rewrite-mode M  Which prover the rewriter uses (whether it runs is --rewrite):\n"
+        "                      guided    fixed-member frontier links, compact verified catalog\n"
+        "                                (default)\n"
+        "                      original  the original matcher and catalog (searches longer)\n"
+        "                      regions   rewrite B's DAG regions toward A, then guided\n"
+        "  --boundary-guided Same as --rewrite-mode guided, and implies --rewrite on.\n"
+        "  --rewrite-regions Same as --rewrite-mode regions, and implies --rewrite on.\n"
+        "  --rewrite-threads N  Region search threads, 1..64 (default 1); requires\n"
+        "                    --rewrite-mode regions. Independent of simulator --threads.\n"
+        "  --overlap         Let the rewriter try overlapping rule substitutions (guided: allow\n"
+        "                    partial members); implies --rewrite on unless --rewrite is given.\n"
+        "  --rewrite-classes FILE  Optional verified Python class catalog; implies --rewrite on.\n"
         "  --json            Print the result as one JSON object.\n"
         "  --quiet           Print nothing; report the verdict by exit status only.\n"
         "  --help            Show this help.\n"
         "\n"
         "The rewriter (rewriting/run.py pair) removes common boundaries, inverse pairs and\n"
-        "library identities; only what it leaves is checked. It takes about 0.4 s plus 0.08 s per\n"
-        "thousand gates, and up to 6 s more searching when few gates are left. If it\n"
-        "cannot run, the full circuits are checked instead. Environment: QCANOPY_PYTHON\n"
-        "(interpreter), QCANOPY_REWRITER (directory holding run.py).\n"
+        "library identities; only what it leaves is checked. It takes about 0.2 s plus 0.11 s per\n"
+        "thousand gates ('qcanopy calibrate' measures it), plus a search when few gates are\n"
+        "left: 0.25 s guided or regions, 6 s original (14 s with --overlap). If it cannot run,\n"
+        "the full circuits are checked instead. After a proof, one state of the full circuits\n"
+        "is still simulated to measure the global phase, if it fits in memory. Environment:\n"
+        "QCANOPY_PYTHON (interpreter), QCANOPY_REWRITER (directory holding run.py),\n"
+        "QCANOPY_REGION_REWRITER (region search executable).\n"
         "\n"
         "Exit status: 0 equivalent, 1 not equivalent, 2 usage, parse or I/O error.\n"
         "A non-equivalent verdict is definitive. An equivalent verdict from random states means\n"
@@ -131,6 +145,18 @@ namespace qcanopy::cli {
             return total;
         }
 
+        // Peak RAM of step 5: one input state and its working copy, plus A, B and the miter.
+        std::uint64_t phase_run_bytes(int n, std::size_t gates) {
+            return 2 * state_bytes(n) + 3 * static_cast<std::uint64_t>(gates) * sizeof(Gate);
+        }
+
+        // require_memory()'s error, against a given amount of RAM.
+        [[noreturn]] void throw_no_memory(std::uint64_t bytes, const std::string& what, std::uint64_t avail,
+                                          const std::string& note = "") {
+            throw std::runtime_error("not enough memory: " + what + " needs " + format_bytes(bytes) + ", but only " +
+                                     format_bytes(avail) + " is available" + note);
+        }
+
         const char* rewrite_name(RewriteStatus s) {
             switch (s) {
                 case RewriteStatus::Proved: return "proved";
@@ -155,7 +181,8 @@ namespace qcanopy::cli {
             if (e.equivalent) {
                 double phase = std::arg(e.global_phase);
                 if (std::abs(phase) < 1e-12) phase = 0.0;  // hide rounding noise like -2.9e-17
-                out << "equivalent up to global phase e^{i*" << phase << "}";
+                if (r.phase_skipped_memory) out << "equivalent up to a global phase (not measured)";
+                else out << "equivalent up to global phase e^{i*" << phase << "}";
                 if (r.rewrite == RewriteStatus::Proved) {
                     out << " (proved by the rewriter in " << r.proof_steps << " steps)\n";
                 } else if (r.plan.choi) {
@@ -186,6 +213,12 @@ namespace qcanopy::cli {
             if (r.rewrite == RewriteStatus::Proved || on_residual)
                 out << "  gates: " << r.gates_a << " vs " << r.gates_b << ", left after rewriting " << r.residual_a
                     << " vs " << r.residual_b << "\n";
+            if (r.rewrite_forced)
+                out << "  rewriter run because simulating needs " << format_bytes(r.plan.host_bytes) << " and only "
+                    << format_bytes(r.memory_available) << " is available\n";
+            if (r.phase_skipped_memory)
+                out << "  phase not measured: simulating one state of the full circuits needs "
+                    << format_bytes(phase_run_bytes(r.qubits, r.gates_a + r.gates_b)) << "\n";
         }
 
         void print_json(std::ostream& out, const CheckOptions& opts, const CheckOutcome& r) {
@@ -194,11 +227,14 @@ namespace qcanopy::cli {
             out << "{\"a\":" << json_string(opts.file_a) << ",\"b\":" << json_string(opts.file_b)
                 << ",\"qubits\":" << r.qubits << ",\"equivalent\":" << (e.equivalent ? "true" : "false")
                 << ",\"method\":\"" << (r.plan.choi ? "choi" : "states") << "\""
-                << ",\"rewriter\":\"" << rewrite_name(r.rewrite) << "\"";
+                << ",\"rewriter\":\"" << rewrite_name(r.rewrite) << "\""
+                << ",\"rewriter_mode\":\"" << rewriter_mode_name(opts.rewriter.mode) << "\""
+                << ",\"rewriter_forced\":" << (r.rewrite_forced ? "true" : "false");
             if (r.rewrite == RewriteStatus::Failed) out << ",\"rewriter_error\":" << json_string(r.rewrite_error);
             out << ",\"proof_steps\":" << r.proof_steps
                 << ",\"rewriter_contradicted\":" << (r.rewriter_contradicted ? "true" : "false")
                 << ",\"phase_measured\":" << (r.phase_measured ? "true" : "false")
+                << ",\"phase_skipped_memory\":" << (r.phase_skipped_memory ? "true" : "false")
                 << ",\"device\":\"" << device_name(r.used_gpu) << "\""
                 << ",\"threads\":" << r.threads
                 << ",\"cost_model\":\"" << (opts.model_calibrated ? "calibrated" : "built-in") << "\""
@@ -206,7 +242,8 @@ namespace qcanopy::cli {
                 << ",\"residual_gates\":[" << r.residual_a << "," << r.residual_b << "]"
                 << ",\"stimuli\":" << r.stimuli << ",\"stimuli_checked\":" << e.stimuli_checked
                 << ",\"deviation\":" << e.deviation;
-            if (e.equivalent) out << ",\"global_phase\":" << std::arg(e.global_phase);
+            if (e.equivalent && r.phase_skipped_memory) out << ",\"global_phase\":null";
+            else if (e.equivalent) out << ",\"global_phase\":" << std::arg(e.global_phase);
             else
                 out << ",\"witness\":{\"index\":" << e.failing_index << ",\"kind\":\"" << kind_name(e.failing_kind)
                     << "\",\"mismatch\":\"" << mismatch_name(e.mismatch) << "\"}";
@@ -215,15 +252,15 @@ namespace qcanopy::cli {
     } // namespace
 
     CheckOptions parse_check_args(int argc, const char* const* argv) {
-        const Args args(argc, argv, {"--no-rewrite", "--overlap", "--json", "--quiet", "--no-profile"},
+        const Args args(argc, argv, {"--no-rewrite", "--overlap", "--boundary-guided", "--rewrite-regions", "--json", "--quiet", "--no-profile"},
                         {"--method", "--stimulus", "--count", "--seed", "--tol", "--device", "--rewrite",
-                         "--threads", "--profile"});
+                         "--threads", "--profile", "--rewrite-mode", "--rewrite-classes", "--rewrite-threads"});
         CheckOptions opts;
         if (args.help()) { opts.help = true; return opts; }
         args.expect_positional(2, 2, "two circuit files");
         opts.file_a = args.positional()[0];
         opts.file_b = args.positional()[1];
-        opts.rewriter.overlap = args.has("--overlap");
+        const bool rewriting_asked = apply_rewriter_args(args, opts.rewriter);
         opts.json = args.has("--json");
         opts.quiet = args.has("--quiet");
         if (auto v = args.get("--method")) opts.method = parse_method(*v);
@@ -247,13 +284,15 @@ namespace qcanopy::cli {
             opts.rewrite = parse_rewrite(*v);
         } else if (args.has("--no-rewrite")) {
             opts.rewrite = RewriteMode::Off;
-        } else if (opts.rewriter.overlap) {
+        } else if (rewriting_asked) {
             opts.rewrite = RewriteMode::On;
         }
 
         if (opts.json && opts.quiet) throw UsageError("--json and --quiet cannot be combined");
         if (opts.rewriter.overlap && opts.rewrite == RewriteMode::Off)
             throw UsageError("--overlap needs the rewriter; drop --no-rewrite / --rewrite off");
+        if ((rewriting_asked || args.has("--rewrite-mode") || args.has("--rewrite-threads")) && opts.rewrite == RewriteMode::Off)
+            throw UsageError("rewriter options need rewriting; drop --no-rewrite / --rewrite off");
         if (opts.count == 0) throw UsageError("--count must be at least 1");
         if (!(opts.tol > 0.0)) throw UsageError("--tol must be positive");
         return opts;
@@ -277,23 +316,24 @@ namespace qcanopy::cli {
         return stim;
     }
 
-    double predict_rewriter_seconds(const CostModel& m, std::size_t gates) {
+    double rewriter_search_seconds(const RewriterConfig& cfg) {
+        if (cfg.mode != RewriterMode::Original) return kGuidedSearchSeconds;
+        return kOriginalSearchSeconds + (cfg.overlap ? kOriginalOverlapSeconds : 0.0);
+    }
+
+    double predict_rewriter_seconds(const CostModel& m, std::size_t gates, const RewriterConfig& cfg) {
         return m.rewriter_start + m.rewriter_per_gate * static_cast<double>(gates) +
-               (gates <= kRewriterSearchGates ? kRewriterSearchSeconds : 0.0);
+               (gates <= kRewriterSearchGates ? rewriter_search_seconds(cfg) : 0.0);
     }
 
     bool should_probe_gpu(int n, std::size_t gates_a, std::size_t gates_b, const CheckOptions& opts) {
         if (opts.device != Device::Auto) return opts.device == Device::Gpu;
-        const std::size_t gates = gates_a + gates_b;
-        // The options a GPU could take over: the input states always, the Choi check when the
-        // plan could pick it.
-        const int threads = choose_threads(opts.threads, opts.model);
-        const std::size_t runs = stimulus_size(n, opts);
-        double cpu = opts.method == Method::Choi ? 0.0 : predict_seconds(opts.model, n, gates, runs, false, threads);
-        const bool choi_possible = opts.method == Method::Choi ||
-                                   (opts.method == Method::Auto && 2 * n <= kMaxQubits && n <= kAutoChoiMaxQubits);
-        if (choi_possible) cpu = std::max(cpu, predict_seconds(opts.model, 2 * n, gates, 1, false, threads));
-        return gpu_worth_probing(opts.model, cpu);
+        // Plan as if a GPU were there. Comparing with the costliest CPU option instead (the
+        // Choi check on 2n qubits) probed at 10-12 qubits for plans that then ran on the CPU.
+        const CheckPlan with_gpu = plan_check(n, gates_a, gates_b, opts, true);
+        if (!with_gpu.gpu) return false;
+        const CheckPlan cpu_only = plan_check(n, gates_a, gates_b, opts, false);
+        return gpu_worth_probing(opts.model, cpu_only.seconds, with_gpu.seconds);
     }
 
     CheckPlan plan_check(int n, std::size_t gates_a, std::size_t gates_b, const CheckOptions& opts,
@@ -326,7 +366,7 @@ namespace qcanopy::cli {
         }
         plan.gpu = plan.choi ? choi_gpu : states_gpu;
         plan.seconds = plan.choi ? choi : states;
-        plan.rewriter_seconds = predict_rewriter_seconds(m, gates);
+        plan.rewriter_seconds = predict_rewriter_seconds(m, gates, opts.rewriter);
 
         switch (opts.rewrite) {
             case RewriteMode::On: plan.rewrite = true; break;
@@ -342,8 +382,8 @@ namespace qcanopy::cli {
         // Peak memory of step 4. The input states all exist at once, plus the copy being
         // simulated (Simulator::execute_each); the Choi check has one 2n-qubit state and its
         // copy. Circuits: A, B and the miter (or Choi circuit), each up to `gates` gates. Step 5
-        // needs two n-qubit states, never more than step 4. The rewriter runs before any of
-        // this is allocated.
+        // needs two n-qubit states, never more than step 4 (phase_run_bytes). The rewriter
+        // runs before any of this is allocated.
         const std::uint64_t circuit_bytes = 3 * static_cast<std::uint64_t>(gates) * sizeof(Gate);
         if (plan.choi) {
             plan.gpu_bytes = state_bytes(2 * n);
@@ -378,11 +418,16 @@ namespace qcanopy::cli {
                                  Simulator::gpu_available();
         r.plan = plan_check(a.n, r.gates_a, r.gates_b, opts, gpu_present);
 
-        // Memory, before any work: a check that does not fit in RAM fails (checked first: the
-        // host holds the states on either device, and asking the GPU starts CUDA); a state that
-        // does not fit on the GPU moves to the CPU (auto) or fails (--device gpu). Like the
-        // CUDA evolve, leave 10% of the GPU's free memory.
-        require_memory(r.plan.host_bytes, r.plan.memory_what);
+        // Memory, before any work. With --rewrite off, a check that does not fit in RAM fails at
+        // once (checked first: the host holds the states on either device, and asking the GPU
+        // starts CUDA). A state that does not fit on the GPU moves to the CPU (auto) or fails
+        // (--device gpu); like the CUDA evolve, leave 10% of the GPU's free memory.
+        const std::optional<std::uint64_t> avail =
+            opts.memory_limit ? std::optional<std::uint64_t>(opts.memory_limit) : available_memory();
+        const auto fits = [&](std::uint64_t bytes) { return !avail || bytes <= *avail; };
+        r.memory_available = avail.value_or(0);
+        if (opts.rewrite == RewriteMode::Off && !fits(r.plan.host_bytes))
+            throw_no_memory(r.plan.host_bytes, r.plan.memory_what, *avail);
         if (r.plan.gpu) {
             const std::size_t free = Simulator::gpu_free_memory();
             if (r.plan.gpu_bytes > free / 10 * 9) {
@@ -392,8 +437,16 @@ namespace qcanopy::cli {
                                              format_bytes(r.plan.gpu_bytes) + ", but only " + format_bytes(free) +
                                              " is free on the GPU; try --device cpu");
                 r.plan = plan_check(a.n, r.gates_a, r.gates_b, opts, false);
-                require_memory(r.plan.host_bytes, r.plan.memory_what);   // the CPU plan may differ
+                if (opts.rewrite == RewriteMode::Off && !fits(r.plan.host_bytes))   // the CPU plan may differ
+                    throw_no_memory(r.plan.host_bytes, r.plan.memory_what, *avail);
             }
+        }
+        // Otherwise a check that does not fit runs the rewriter whatever its predicted cost:
+        // without a proof there is no verdict at all, so its time is never wasted.
+        const bool step4_fits = fits(r.plan.host_bytes);
+        if (!step4_fits) {
+            r.rewrite_forced = !r.plan.rewrite;
+            r.plan.rewrite = true;
         }
 
         const EquivalenceChecker checker(opts.tol, r.plan.gpu, choose_threads(opts.threads, opts.model),
@@ -420,6 +473,17 @@ namespace qcanopy::cli {
         r.residual_a = a_mid.size();
         r.residual_b = b_mid.size();
 
+        // A check that does not fit needed a proof. The residual is still n qubits wide, so
+        // checking it needs as much memory as checking A and B.
+        if (!step4_fits && r.rewrite != RewriteStatus::Proved) {
+            const std::string who = r.rewrite_forced ? "; the rewriter, run because of this," : "; the rewriter";
+            throw_no_memory(r.plan.host_bytes, r.plan.memory_what, *avail,
+                            r.rewrite == RewriteStatus::Failed
+                                ? who + " could not be used (" + r.rewrite_error + ")"
+                                : who + " did not prove the pair (" + std::to_string(r.residual_a) + " vs " +
+                                      std::to_string(r.residual_b) + " gates left)");
+        }
+
         // Step 4: check whatever is left.
         const Simulator& sim = checker.simulator();
         if (r.rewrite == RewriteStatus::Proved) {
@@ -437,9 +501,12 @@ namespace qcanopy::cli {
 
         // Step 5: residual phases are meaningless, so measure the A-B phase on one state of
         // the full pair. This also catches a wrong proof (a non-equivalent pair fails a
-        // Haar-random state with probability 1).
+        // Haar-random state with probability 1). If step 4 did not fit, this run (two states)
+        // may not either; then the proof stands and the phase stays unknown.
         const bool rewritten = r.rewrite == RewriteStatus::Proved || r.rewrite == RewriteStatus::Inconclusive;
-        if (rewritten && r.equiv.equivalent) {
+        if (rewritten && r.equiv.equivalent && !step4_fits && !fits(phase_run_bytes(a.n, r.gates_a + r.gates_b))) {
+            r.phase_skipped_memory = true;
+        } else if (rewritten && r.equiv.equivalent) {
             const EquivResult full = checker.check(a, b, haar_random_states(a.n, 1, opts.seed));
             r.phase_measured = true;
             if (full.equivalent) {

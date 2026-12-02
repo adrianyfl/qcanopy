@@ -33,7 +33,9 @@ endif()
 target_compile_definitions(qcanopy_cli PRIVATE
   QCANOPY_REWRITER_DIR="${PROJECT_SOURCE_DIR}/rewriting"
   QCANOPY_PYTHON_DEFAULT="${QCANOPY_PYTHON_DEFAULT}"
+  QCANOPY_REGION_REWRITER_DEFAULT="$<TARGET_FILE:qcanopy_region_rewriter>"
   QCANOPY_VERSION="${PROJECT_VERSION}")   # recorded in calibration profiles
+add_dependencies(qcanopy_cli qcanopy_region_rewriter)
 if(WIN32)
   target_link_libraries(qcanopy_cli PRIVATE advapi32)   # cost_model.cpp: CPU name from the registry
 endif()

@@ -108,8 +108,12 @@ qcanopy check A B [options]
 | `--threads N` | CPU simulator threads: `auto` (default; `OMP_NUM_THREADS` if set, else the calibrated count, else one per physical core) or a number; `1` turns multithreading off, for profiling |
 | `--profile FILE` / `--no-profile` | Cost model from this [calibration](#qcanopy-calibrate) profile, or the built-in one (default: the saved profile if there is one) |
 | `--rewrite MODE` | Run the rewriter first: `auto` (default), `on` or `off`. `--no-rewrite` is short for `off` |
-| `--overlap` | Let the rewriter try overlapping rule substitutions (slower, proves more). Implies `--rewrite on` unless `--rewrite` is given |
-| `--json` | Print the result as one JSON object, including the `"method"`, `"device"` and `"rewriter"` used |
+| `--rewrite-mode M` | Which prover the rewriter uses; whether it runs is still `--rewrite`. `guided` (default): match both circuit boundaries through fixed equivalence classes of the compact verified catalog. `original`: the original matcher and catalog (same proofs on the benchmark pairs tried, about twice as slow, and a 6 s search on small pairs instead of 0.25 s). `regions`: rewrite B's local DAG regions toward A, then guided cancellation (it left random pairs unproved that the other two prove) |
+| `--boundary-guided` / `--rewrite-regions` | Same as `--rewrite-mode guided` / `regions`, and imply `--rewrite on` unless `--rewrite` is given |
+| `--rewrite-threads N` | Region search threads, 1–64 (default 1); requires `--rewrite-mode regions`; independent of simulator `--threads` |
+| `--overlap` | Let the rewriter try overlapping rule substitutions (guided: consume matching parts of a class member and keep the rest). Implies `--rewrite on` unless `--rewrite` is given |
+| `--rewrite-classes FILE` | Use another verified Python class catalog. Implies `--rewrite on` unless `--rewrite` is given |
+| `--json` | Print the result as one JSON object, including the `"method"`, `"device"`, `"rewriter"` outcome and `"rewriter_mode"` used |
 | `--quiet` | Print nothing; report the answer by exit status only |
 
 **Exit status:** 0 equivalent, 1 not equivalent, 2 error.
@@ -127,8 +131,8 @@ gate counts:
 | Input states | 2 Haar-random states | On every hard non-equivalent case tested, 2 Haar states have a miss chance below 1e-12. Product states cost the same and catch less; basis states miss differences that are only phases |
 | Choi check | When predicted at most 0.05 s, or at most 2× the input states (never above 12 qubits) | Exact, but costs 4× per extra qubit. In practice: up to about 6–7 qubits at 1,000 gates per circuit, on the CPU |
 | Device | Whichever is predicted faster, counting CUDA start-up and CPU threads | Each process pays about 0.15 s to start CUDA and the GPU has a fixed cost per gate, so the CPU wins below about 17 qubits with 8 threads (16 with one). The GPU isn't even looked for (about 0.065 s) when the CPU plan is cheaper than that |
-| Rewriter | When a proof would save at least 2× the rewriter's predicted time | It costs about 0.4 s plus 0.08 s per thousand gates (and up to 6 s more searching on pairs of at most 128 gates); an inconclusive attempt saves nothing, and step 5 still simulates one state. In practice: CPU from about 19 qubits at 1,000 gates per circuit, GPU from about 23; never on circuits of 10^5 gates unless they are very wide |
-| Memory | Checked before any work | 2 input states and a working copy of 2^n × 16 bytes each (12 GiB at 28 qubits). A check that doesn't fit in RAM fails at once; one that doesn't fit on the GPU runs on the CPU (`--device gpu`: fails) |
+| Rewriter | When a proof would save at least 2× the rewriter's predicted time, or always when simulating doesn't fit in memory | Guided mode costs about 0.2 s plus 0.11 s per thousand gates (and 0.25 s more searching on pairs of at most 128 gates; the original prover searches 6 s); an inconclusive attempt saves nothing, and step 5 still simulates one state. In practice (calibrated 9700X): CPU from about 21 qubits at 1,000 gates per circuit, GPU from about 23; never on circuits of 10^5 gates unless they are very wide |
+| Memory | Checked before any work | 2 input states and a working copy of 2^n × 16 bytes each (12 GiB at 28 qubits). A check that doesn't fit in RAM runs the rewriter whatever its cost, since only a proof can give a verdict: if it proves the pair, the answer is equivalent, and the phase is measured only if one state and its copy fit (`"phase_skipped_memory"` otherwise); if not, the check fails with the memory error. With `--rewrite off` it fails at once. A check that doesn't fit on the GPU runs on the CPU (`--device gpu`: fails) |
 | Tolerance | 1e-9 | Rounding noise on equivalent pairs stayed below 1.3e-13 up to 10,000 gates; differences of 1e-8 in a rotation angle are still caught |
 
 The crossovers move on other hardware; every choice still gives a correct answer. Run
@@ -195,12 +199,16 @@ benchmark files, 6,365 parse; 947 of the rest exceed 32 qubits.
 `--json` prints its full output. An inconclusive `prove` does not mean the circuits
 differ: use `check` for an answer.
 
+See [Rewriting](rewriting/README.md) for pair and single-circuit interfaces,
+threaded region search, and Python/DAG usage.
+
 ### `qcanopy sim`
 
 ```sh
 qcanopy sim circuit.qasm                       # from |0...0>, 16 most likely states
 qcanopy sim circuit.qasm --input basis:5 --all
 qcanopy sim circuit.qasm --input haar:42 --json
+qcanopy sim circuit.qasm --reuse-prefix --overlap --json
 ```
 
 `--input` is `zero` (default), `basis:INDEX`, `haar:SEED` or `product:SEED`. Basis
@@ -208,6 +216,14 @@ states are written `|q[n-1] ... q[0]>`. `--top K` shows the K most likely states
 (default 16) and `--all` shows every state with nonzero probability. `--device` picks
 the backend as for `check`. The state vector takes 2^n × 16 bytes of memory (16 GiB at
 30 qubits); `sim` fails at once if that isn't available.
+
+**Local prefix reuse.** With zero input, `--reuse-prefix` runs the separate
+[single-circuit reuse planner](rewriting/README.md#single-circuit-simulation).
+The balanced mode caches a shared A state inside different local A+r_i blocks,
+then assembles the state and simulates the remainder. `--json` reports actual
+seed computations, cache hits and planning/execution times. `--reuse-no-cache`
+is a diagnostic control using the same plan without caching. This feature is
+opt-in and CPU-validated; its cost estimates are not GPU-calibrated.
 
 **GPU or CPU.** `check` and `sim` use the GPU automatically when the build has CUDA
 support, a CUDA device is present, and the cost model predicts it is faster for the
@@ -340,9 +356,9 @@ const qcanopy::EquivResult r =
 
 - The simulator runs one state at a time, on the CPU or one GPU. Batching states on the
   GPU and reusing shared computation across circuits are planned but not implemented yet.
-- The rewriter runs as a separate Python process (about 0.4 s plus 0.08 s per thousand
-  gates), so `check` only uses it where a proof would save clearly more than that
-  (`--rewrite on` forces it).
+- The rewriter runs as a separate Python process (guided: about 0.2 s plus 0.11 s per
+  thousand gates), so `check` only uses it where a proof would save clearly more than that,
+  or where simulating doesn't fit in memory (`--rewrite on` forces it).
 - The built-in cost model was measured on one machine (Ryzen 7 9700X, RTX 4070);
   `qcanopy calibrate` replaces it with this machine's. GPU constants are not re-checked
   when the GPU changes but the CPU stays the same; calibrate again after a GPU change.

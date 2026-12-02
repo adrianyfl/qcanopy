@@ -60,6 +60,22 @@ namespace {
         CHECK(parse({"--help"}).help);
         CHECK(parse({"a", "--help", "--bogus"}).help);
         CHECK(parse({"a", "b", "--overlap"}).rewriter.overlap);
+        CHECK(parse({"a", "b", "--boundary-guided"}).rewriter.mode == RewriterMode::Guided);
+        CHECK(parse({"a", "b", "--boundary-guided"}).rewrite == RewriteMode::On);
+        // --rewrite-mode picks the prover (guided by default) without forcing it on.
+        CHECK(parse({"a", "b"}).rewriter.mode == RewriterMode::Guided);
+        CHECK(parse({"a", "b", "--rewrite-mode", "original"}).rewriter.mode == RewriterMode::Original);
+        CHECK(parse({"a", "b", "--rewrite-mode", "original"}).rewrite == RewriteMode::Auto);
+        CHECK(parse({"a", "b", "--rewrite-regions"}).rewriter.mode == RewriterMode::Regions);
+        CHECK(parse({"a", "b", "--rewrite-mode", "regions", "--rewrite-threads", "4"}).rewriter.region_threads == 4);
+        CHECK(parse({"a", "b", "--rewrite-mode", "guided", "--boundary-guided"}).rewriter.mode == RewriterMode::Guided);
+        CHECK(rejects({"a", "b", "--rewrite-mode", "fast"}));
+        CHECK(rejects({"a", "b", "--rewrite-mode", "original", "--boundary-guided"}));
+        CHECK(rejects({"a", "b", "--rewrite-threads", "4"}));                 // guided has no threads
+        CHECK(rejects({"a", "b", "--rewrite-mode", "original", "--no-rewrite"}));
+        CHECK(parse({"a", "b", "--rewrite-classes", "rules.json"}).rewriter.classes == "rules.json");
+        CHECK(rejects({"a", "b", "--boundary-guided", "--no-rewrite"}));
+        CHECK(rejects({"a", "b", "--rewrite-classes", "x", "--rewrite", "off"}));
         CHECK(parse({"a", "b"}).threads == 0 && parse({"a", "b", "--threads", "auto"}).threads == 0);
         CHECK(parse({"a", "b", "--threads", "4"}).threads == 4);
         CHECK(rejects({"a", "b", "--threads", "0"}) && rejects({"a", "b", "--threads", "x"}));
@@ -194,6 +210,27 @@ namespace {
         CHECK(rejects_proof(with(kInconclusive, "\"inconclusive\"", "\"equivalent_up_to_global_phase\"")));
         CHECK(rejects_proof("{not json"));
         CHECK(rejects_proof(with(kInconclusive, "\"id\":\"g2\"", "\"id\":\"g9\"")));  // duplicate id
+        CHECK(rejects_proof(with(kInconclusive, "\"layout\":", "\"normalization\":{\"exact\":false},\"layout\":")));
+    }
+
+    void test_native_transport() {
+        const std::string text = R"({"schema":"qrewrite-pair/1","layout":{"cores_used":true},
+          "proof":{"verdict":"inconclusive","proof":[],
+            "residual_left":{"schema":"qdag/1","num_qubits":2,"nodes":[{"id":"u","op":"u2","qubits":[0],"params":[0,"pi"]}],"edges":[]},
+            "residual_right":{"schema":"qdag/1","num_qubits":2,"nodes":[],"edges":[]}},
+          "native_residuals":{"schema":"qnative-residuals/1",
+            "left":{"schema":"qdag/1","num_qubits":2,"nodes":[{"id":"n","op":"u","qubits":[0],"params":[1.5707963267948966,0,3.141592653589793]}],"edges":[]},
+            "right":{"schema":"qdag/1","num_qubits":2,"nodes":[],"edges":[]}}})";
+        std::istringstream in(text);
+        const PairProof p = parse_pair_proof(in, 2);
+        CHECK(!p.proved && p.left.size() == 1 && p.left.gates[0].kind == GateKind::U);
+        CHECK(std::abs(p.left.gates[0].m[0].real() - std::sqrt(0.5)) < 1e-12);
+        CHECK(rejects_proof(with(text, "qnative-residuals/1", "unknown/1")));
+
+        const std::string matrix = with(with(kInconclusive, "\"rz\"", "\"unitary_1q\""), "[0.25]", "[0,0,1,0,1,0,0,0]");
+        std::istringstream min(matrix);
+        const PairProof m = parse_pair_proof(min, 2);
+        CHECK(m.left.gates[0].kind == GateKind::U1Q && m.left.gates[0].m[1] == cplx(1,0));
     }
 
     // A long residual is read in linear time (it used to be quadratic: minutes at 10^5 gates).
@@ -274,7 +311,7 @@ namespace {
         CHECK(!p.choi && p.gpu && !p.rewrite);
         CHECK(!plan_check(18, 1000, 1000, o, false).gpu);
         // 20 qubits, 1,000 gates: on the CPU a proof saves ~3 s, more than twice the rewriter's
-        // ~0.6 s, so it runs; on the GPU one state costs ~0.2 s, less than the rewriter itself.
+        // ~0.4 s, so it runs; on the GPU one state costs ~0.2 s, less than twice the rewriter.
         p = plan_check(20, 1000, 1000, o, false);
         CHECK(!p.choi && !p.gpu && p.rewrite && p.seconds > 5.0);
         p = plan_check(20, 1000, 1000, o, true);
@@ -282,7 +319,7 @@ namespace {
         // 24 qubits on the GPU: one state ~3 s, so the rewriter runs there too.
         CHECK(plan_check(24, 1000, 1000, o, true).rewrite);
         // Grover, 14 qubits, mapped (144k vs 344k gates): a proof would save ~12 s on the CPU,
-        // but the rewriter is predicted at ~41 s (measured 40 s), so it is skipped.
+        // but the rewriter is predicted at ~54 s (the original prover measured 40 s), so it is skipped.
         p = plan_check(14, 144000, 344000, o, false);
         CHECK(!p.rewrite && p.rewriter_seconds > 35.0 && p.seconds > 20.0);
 
@@ -294,21 +331,40 @@ namespace {
         p = plan_check(2, 10, 10, o, false);   // Choi: one 4-qubit state and its copy
         CHECK(p.choi && p.gpu_bytes == 256 && p.host_bytes == 512 + 3 * 20 * sizeof(Gate));
 
-        // The rewriter's cost: a search on tiny pairs, then linear in gates.
-        CHECK(predict_rewriter_seconds(kBuiltIn, 100) > 6.0);
-        CHECK(predict_rewriter_seconds(kBuiltIn, 2000) > 0.5 && predict_rewriter_seconds(kBuiltIn, 2000) < 0.7);
-        CHECK(std::abs(predict_rewriter_seconds(kBuiltIn, 463176) - 38.7) < 4.0);   // measured 38.7 s
+        // The rewriter's cost: a search on tiny pairs (as long as the mode's), then linear in gates.
+        RewriterConfig original, original_ov, guided;
+        original.mode = original_ov.mode = RewriterMode::Original;
+        original_ov.overlap = true;
+        CHECK(predict_rewriter_seconds(kBuiltIn, 100, original) > 6.0 && predict_rewriter_seconds(kBuiltIn, 100, original) < 7.0);
+        CHECK(predict_rewriter_seconds(kBuiltIn, 100, original_ov) > 14.0);
+        CHECK(predict_rewriter_seconds(kBuiltIn, 100, guided) < 1.0);
+        guided.overlap = true;   // guided has no extra overlap budget
+        CHECK(predict_rewriter_seconds(kBuiltIn, 100, guided) < 1.0);
+        CHECK(predict_rewriter_seconds(kBuiltIn, 2000, original) > 0.35 && predict_rewriter_seconds(kBuiltIn, 2000, original) < 0.5);
+        CHECK(predict_rewriter_seconds(kBuiltIn, 2000, original) == predict_rewriter_seconds(kBuiltIn, 2000, guided));
+        CHECK(std::abs(predict_rewriter_seconds(kBuiltIn, 100000, guided) - 12.0) < 1.5);   // calibrate: 12.0 s
 
         // Probing for a GPU only when it could pay for itself.
         CHECK(!should_probe_gpu(2, 10, 10, o));
         CHECK(!should_probe_gpu(8, 1000, 1000, o));   // CPU Choi 0.2 s: not enough
         CHECK(should_probe_gpu(20, 1000, 1000, o));
+        // 10-12 qubits: the Choi check on 2n qubits would be slow on the CPU, but the plan
+        // takes the input states there, which the GPU cannot beat; probing was wasted.
+        for (const int n : {10, 11, 12}) {
+            CHECK(!plan_check(n, 1000, 1000, o, true).gpu);
+            CHECK(!should_probe_gpu(n, 1000, 1000, o));
+        }
+        // The GPU must save more than the probe costs.
+        CheckOptions slow_probe = o;
+        slow_probe.model.gpu_probe = 1000.0;
+        CHECK(plan_check(20, 1000, 1000, slow_probe, true).gpu && !should_probe_gpu(20, 1000, 1000, slow_probe));
         CheckOptions d;
         d.device = Device::Gpu;
         CHECK(should_probe_gpu(2, 10, 10, d));
         d.device = Device::Cpu;
         CHECK(!should_probe_gpu(20, 1000, 1000, d));
-        CHECK(!gpu_worth_probing(kBuiltIn, 0.1) && gpu_worth_probing(kBuiltIn, 1.0));
+        CHECK(gpu_worth_probing(kBuiltIn, 1.0, 0.3) && !gpu_worth_probing(kBuiltIn, 0.3, 0.25));
+        CHECK(!gpu_worth_probing(kBuiltIn, 0.1, 0.2));   // the GPU is slower
 
         // Options override the model.
         CheckOptions f;
@@ -542,7 +598,142 @@ namespace {
         const CheckOutcome r = check_circuits(qasm(2, "cx q[0],q[1];\n"), qasm(2, "cz q[0],q[1];\n"), o);
         CHECK(r.rewrite != RewriteStatus::Skipped && !r.equiv.equivalent);
     }
+
+    void test_boundary_guided_partial_proof() {
+        CheckOptions o = with_rewriter();
+        o.rewriter.mode = RewriterMode::Guided;
+        o.rewriter.overlap = true;
+        // The shipped catalog contains CX = H(target) CZ H(target).
+        const CheckOutcome r = check_circuits(qasm(2, "cx q[0],q[1]; h q[1];"),
+                                             qasm(2, "h q[1]; cz q[0],q[1];"), o);
+        CHECK(r.rewrite == RewriteStatus::Proved && r.equiv.equivalent && r.phase_measured);
+        CHECK(r.residual_a == 0 && r.residual_b == 0);
+    }
+
+    void test_symbolic_u2_residual_reaches_simulator() {
+        const auto dir = std::filesystem::temp_directory_path() / ("qcanopy-native-" + std::to_string(std::random_device{}()));
+        std::filesystem::create_directories(dir);
+        const auto path = dir / "classes.json";
+        std::ofstream f(path);
+        // H = U2(0,5pi/4) Tdg. Partial cancellation leaves a symbolic U2.
+        f << R"({"schema":"qclass-library/1","equivalence":"exact_unitary","classes":[
+          {"id":"H","num_qubits":1,"members":[
+            {"id":"h","dag":{"schema":"qdag/1","num_qubits":1,"nodes":[{"id":"h","op":"h","qubits":[0]}],"edges":[]}},
+            {"id":"word","dag":{"schema":"qdag/1","num_qubits":1,"nodes":[{"id":"a","op":"tdg","qubits":[0]},
+              {"id":"b","op":"u2","qubits":[0],"params":[0,"5*pi/4"]}],"edges":[{"source":"a","target":"b","qubit":0}]}}
+          ]}]})";
+        f.close();
+        CheckOptions o = with_rewriter();
+        o.rewriter.mode = RewriterMode::Guided; o.rewriter.overlap = true; o.rewriter.classes = path.string();
+        o.method = Method::Choi;
+        const CheckOutcome r = check_circuits(qasm(1, "h q[0];"), qasm(1, "tdg q[0];"), o);
+        CHECK(r.rewrite == RewriteStatus::Inconclusive && !r.equiv.equivalent);
+        CHECK(r.residual_a == 1 && r.residual_b == 0 && r.rewrite_error.empty());
+        std::filesystem::remove_all(dir);
+    }
+
+    void test_opaque_residual_reaches_simulator() {
+        Circuit a(1);
+        const double s = std::sqrt(0.5);
+        a.add(make_unitary_1q(0, {cplx(s),cplx(s),cplx(s),cplx(-s)}));
+        CheckOptions o = with_rewriter();o.method = Method::Choi;
+        const CheckOutcome r = check_circuits(a, qasm(1, "h q[0];"), o);
+        CHECK(r.rewrite == RewriteStatus::Inconclusive && r.equiv.equivalent);
+        CHECK(r.residual_a == 1 && r.residual_b == 1 && r.rewrite_error.empty());
+
+        // Nonadjacent, reversed physical ports exercise the matrix wire convention.
+        Circuit two(3);
+        two.add(make_unitary_2q(2, 0, make_gate(GateKind::CX, 2, 0).m));
+        const CheckOutcome t = check_circuits(two, qasm(3, "cx q[2],q[0];"), o);
+        CHECK(t.rewrite == RewriteStatus::Inconclusive && t.equiv.equivalent);
+        CHECK(t.residual_a == 1 && t.residual_b == 1 && t.rewrite_error.empty());
+    }
+
+    void test_rewriter_preserves_output_layout() {
+        CheckOptions o = with_rewriter(); o.method = Method::Choi;
+        const CheckOutcome r = check_circuits(qasm(2, "swap q[0],q[1];"), qasm(2, ""), o);
+        CHECK(r.rewrite == RewriteStatus::Inconclusive);
+        CHECK(!r.equiv.equivalent && !r.rewriter_contradicted && r.rewrite_error.empty());
+    }
+
+    // A check that does not fit in RAM runs the rewriter whatever its predicted cost, since a
+    // proof is the only way to a verdict.
+    void test_memory_forces_rewriter() {
+        const Circuit a = qasm(2, "gphase(0.25);\nh q[0];\nrz(0.3) q[1];\nrz(-0.3) q[1];\ncx q[0],q[1];\n");
+        const Circuit b = qasm(2, "h q[0];\ncx q[0],q[1];\n");
+        CheckOptions o;   // --rewrite auto: a tiny pair is not worth rewriting...
+        o.method = Method::States;
+        const CheckPlan p = plan_check(2, a.size(), b.size(), o, false);
+        CHECK(!p.rewrite);
+        // ...unless step 4 does not fit. Step 5 (two states) still does, so the phase is measured.
+        o.memory_limit = p.host_bytes - 1;
+        CheckOutcome r = check_circuits(a, b, o);
+        CHECK(r.rewrite_forced && r.rewrite == RewriteStatus::Proved && r.equiv.equivalent && r.stimuli == 0);
+        CHECK(r.phase_measured && !r.phase_skipped_memory && std::abs(phase_of(r.equiv) - 0.25) < 1e-9);
+        CHECK(r.memory_available == p.host_bytes - 1);
+        // Nothing fits: the proof stands, without a phase.
+        o.memory_limit = 1;
+        r = check_circuits(a, b, o);
+        CHECK(r.rewrite_forced && r.rewrite == RewriteStatus::Proved && r.equiv.equivalent);
+        CHECK(!r.phase_measured && r.phase_skipped_memory);
+        {   // ...and the report says so.
+            const auto dir = std::filesystem::temp_directory_path() /
+                             ("qcanopy-memory-" + std::to_string(std::random_device{}()));
+            std::filesystem::create_directories(dir);
+            const std::string header = "OPENQASM 3.0;\ninclude \"stdgates.inc\";\nqubit[2] q;\n";
+            std::ofstream(dir / "a.qasm") << header << "gphase(0.25);\nh q[0];\nrz(0.3) q[1];\nrz(-0.3) q[1];\ncx q[0],q[1];\n";
+            std::ofstream(dir / "b.qasm") << header << "h q[0];\ncx q[0],q[1];\n";
+            CheckOptions f = o;
+            f.file_a = (dir / "a.qasm").string();
+            f.file_b = (dir / "b.qasm").string();
+            f.use_profile = false;
+            std::ostringstream text, json, err;
+            CHECK(run_check(f, text, err) == 0);
+            f.json = true;
+            CHECK(run_check(f, json, err) == 0);
+            CHECK(text.str().find("up to a global phase (not measured)") != std::string::npos);
+            CHECK(text.str().find("rewriter run because simulating needs") != std::string::npos);
+            CHECK(json.str().find("\"global_phase\":null") != std::string::npos);
+            CHECK(json.str().find("\"rewriter_forced\":true") != std::string::npos);
+            CHECK(json.str().find("\"rewriter_mode\":\"guided\"") != std::string::npos);
+            std::filesystem::remove_all(dir);
+        }
+        // Not proved: the residual is as wide as the pair, so the check fails after all.
+        bool threw = false;
+        try {
+            check_circuits(qasm(2, "h q[0];\nt q[1];\n"), qasm(2, "h q[0];\nz q[1];\n"), o);
+        } catch (const std::runtime_error& e) {
+            threw = std::string(e.what()).find("did not prove the pair") != std::string::npos;
+        }
+        CHECK(threw);
+        // --rewrite on is not "forced": it was going to run anyway.
+        o.rewrite = RewriteMode::On;
+        o.memory_limit = p.host_bytes - 1;
+        r = check_circuits(a, b, o);
+        CHECK(!r.rewrite_forced && r.rewrite == RewriteStatus::Proved && r.phase_measured);
+    }
 #endif
+
+    // Without a usable rewriter (or with --rewrite off) a check that does not fit fails.
+    void test_memory_without_rewriter() {
+        const Circuit a = qasm(2, "h q[0];\n"), b = qasm(2, "h q[0];\n");
+        CheckOptions o = without_rewriter();
+        o.rewrite = RewriteMode::Auto;
+        o.memory_limit = 1;
+        bool threw = false;
+        try { check_circuits(a, b, o); } catch (const std::runtime_error& e) {
+            const std::string m = e.what();
+            threw = m.find("not enough memory") == 0 && m.find("could not be used") != std::string::npos;
+        }
+        CHECK(threw);
+        o.rewrite = RewriteMode::Off;
+        threw = false;
+        try { check_circuits(a, b, o); } catch (const std::runtime_error& e) {
+            const std::string m = e.what();
+            threw = m.find("not enough memory") == 0 && m.find("rewriter") == std::string::npos;
+        }
+        CHECK(threw);
+    }
 
     // --device: cpu never uses the GPU, auto does not use it for a tiny pair (plan_check covers
     // larger ones), and gpu either uses it or fails before doing any work. Covers both machine
@@ -605,6 +796,7 @@ int main() {
     test_args();
     test_build_stimulus();
     test_parse_pair_proof();
+    test_native_transport();
     test_parse_long_residual();
     test_fallback_when_rewriter_fails();
     test_default_small_pair();
@@ -619,12 +811,18 @@ int main() {
     test_rewriter_residual_not_equivalent();
     test_rewriter_residual_equivalent();
     test_rewriter_overlap();
+    test_boundary_guided_partial_proof();
+    test_symbolic_u2_residual_reaches_simulator();
+    test_opaque_residual_reaches_simulator();
+    test_rewriter_preserves_output_layout();
+    test_memory_forces_rewriter();
 #else
     std::printf("Python 3.9+ not found at configure time: skipping rewriter tests\n");
 #endif
     test_device();
     test_width_mismatch();
     test_memory();
+    test_memory_without_rewriter();
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::printf("all tests passed\n");
     return 0;

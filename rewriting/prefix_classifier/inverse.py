@@ -3,13 +3,10 @@
 Supported gates are declared in inverse_schemas.json. Gate-group cancellation
 follows by repeated adjacent-pair elimination, not an expanding class catalog.
 """
-import ast
 from dataclasses import dataclass
-from fractions import Fraction
 from functools import lru_cache
 import json
 from pathlib import Path
-import re
 
 from .model import CircuitDAG, Gate, canonical_json, digest, param_json
 
@@ -19,50 +16,8 @@ def schemas():
     return json.loads(Path(__file__).with_name('inverse_schemas.json').read_text())
 
 
-def angle_key(value):
-    """Exact affine expression over real symbols, including pi. No eval/trig.
-
-    Floats are their exact binary rationals; string decimals are exact decimals.
-    Nonlinear expressions/calls are deliberately unsupported, not approximated.
-    """
-    if type(value) in (int, float):
-        try:
-            q=Fraction(value)
-            return (('',q),) if q else ()
-        except (ValueError,OverflowError):return None
-    if not isinstance(value,str):return None
-    source=value.strip()
-    if len(source)>2048:return None
-    try:
-        tree=ast.parse(source,mode='eval')
-        if sum(1 for _ in ast.walk(tree))>128:return None
-        def scale(a,q):return {k:v*q for k,v in a.items() if v*q}
-        def visit(n):
-            if isinstance(n,ast.Constant) and type(n.value) in (int,float):
-                token=ast.get_source_segment(source,n).replace('_','')
-                exponent=re.search(r'[eE]([+-]?\d+)$',token)
-                if len(token)>256 or (exponent and abs(int(exponent[1]))>4096):
-                    raise ValueError('angle literal too large')
-                q=Fraction(token)
-                return {'':q} if q else {}
-            if isinstance(n,ast.Name) and n.id not in ('nan','inf','Infinity'):
-                return {n.id:Fraction(1)}
-            if isinstance(n,ast.UnaryOp) and isinstance(n.op,(ast.USub,ast.UAdd)):
-                return scale(visit(n.operand),-1 if isinstance(n.op,ast.USub) else 1)
-            if isinstance(n,ast.BinOp):
-                a,b=visit(n.left),visit(n.right)
-                if isinstance(n.op,(ast.Add,ast.Sub)):
-                    out=dict(a);sign=-1 if isinstance(n.op,ast.Sub) else 1
-                    for k,v in b.items():out[k]=out.get(k,0)+sign*v
-                    return {k:v for k,v in out.items() if v}
-                if isinstance(n.op,ast.Mult):
-                    if set(a)<={''}:return scale(b,a.get('',0))
-                    if set(b)<={''}:return scale(a,b.get('',0))
-                if isinstance(n.op,ast.Div) and set(b)<={''} and b.get('',0):
-                    return scale(a,1/b[''])
-            raise ValueError('unsupported angle expression')
-        return tuple(sorted(visit(tree.body).items()))
-    except (ValueError,SyntaxError,TypeError,ZeroDivisionError,RecursionError):return None
+# Compatibility export; all callers now share the exact parser.
+from .parameters import angle_key
 
 
 def _negative(value):

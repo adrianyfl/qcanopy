@@ -70,6 +70,28 @@ class MatchingTests(unittest.TestCase):
         self.assertTrue(any(row["round"] >= 2 for row in rounds))
         self.assertTrue(all(r["parent_region"] in regions for r in result["regions"] if r["parent_region"]))
 
+    def test_join_can_be_matched_from_its_output(self):
+        steps = [("a", "h", [0]), ("b", "x", [1]), ("c", "cx", [0, 1])]
+        lib = library_data()
+        lib["classes"] = [{"id":"join", "num_qubits":2, "members":[
+            {"id":"forkInputs", "dag":dag_data(2, steps)}]}]
+        noisy = steps + [(f"h{i}", "h", [2]) for i in range(10)]
+        original = run(noisy, n=3, library=lib)
+        reverse = run(noisy, n=3, library=lib, orient_patterns=True)
+        self.assertEqual(original["matches"], reverse["matches"])
+        self.assertEqual(len(reverse["matches"]), 1)
+        self.assertLess(reverse["statistics"]["match_attempts"], original["statistics"]["match_attempts"])
+
+    def test_boundary_window_keeps_original_dependencies(self):
+        steps = [(str(i), op, [0]) for i, op in enumerate(("h", "z", "h", "x", "z", "h"))]
+        whole = run(steps)
+        self.assertTrue(any(m["member_id"] == "hzh" for m in whole["matches"]))
+        scoped = run(steps, boundary_layers=1)
+        self.assertEqual(scoped["statistics"]["seed_window_gates"], 2)
+        self.assertEqual({tuple(m["gate_ids"]) for m in scoped["matches"]}, {("0",), ("5",)})
+        self.assertEqual([m["boundary"] for m in scoped["matches"]],
+                         [{"prefix": True, "suffix": False}, {"prefix": False, "suffix": True}])
+
     def test_parameters_bind_exactly(self):
         result = run([("a", "rz", [0], [0.25]), ("b", "rz", [1], [0.5]),
                       ("c", "rz", [2], [0.25])], n=3)

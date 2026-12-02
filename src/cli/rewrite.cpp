@@ -31,10 +31,12 @@ namespace qcanopy::cli {
             "  peel A B [--emit qasm|ir] [--no-normalize]\n"
             "      Normalize both, then strip their common prefix and suffix. Prints what is left\n"
             "      of each; peeled phases are added to A's global phase.\n"
-            "  prove A B [--overlap] [--json]\n"
-            "      Run the Python pair prover (rewriting/run.py pair). Exit 0 proved, 1 inconclusive.\n"
+            "  prove A B [--rewrite-mode original|guided|regions] [--rewrite-threads N]\n"
+            "            [--overlap] [--rewrite-classes FILE] [--json]\n"
+            "      Run the Python pair prover (rewriting/run.py pair) in the given mode (default\n"
+            "      guided, as in 'qcanopy check'). Exit 0 proved, 1 inconclusive.\n"
             "      Inconclusive does not mean the circuits differ; use 'qcanopy check' for a verdict.\n"
-            "  classify FILE [--overlap] [--json]\n"
+            "  classify FILE [--overlap] [--rewrite-classes FILE] [--json]\n"
             "      Run the Python boundary classifier (rewriting/run.py classify). Exit 0 if the\n"
             "      search completed within its bounds, 1 if it stopped early.\n"
             "\n"
@@ -101,13 +103,14 @@ namespace qcanopy::cli {
         }
 
         int prove_cmd(int argc, const char* const* argv) {
-            const Args args(argc, argv, {"--overlap", "--json"}, {});
+            const Args args(argc, argv, {"--overlap", "--boundary-guided", "--rewrite-regions", "--json"},
+                            {"--rewrite-mode", "--rewrite-classes", "--rewrite-threads"});
             if (args.help()) { std::cout << help; return kExitOk; }
             args.expect_positional(2, 2, "two circuit files");
             const Circuit a = load_circuit(args.positional()[0]), b = load_circuit(args.positional()[1]);
             same_width(a, b);
             RewriterConfig cfg = default_rewriter_config();
-            cfg.overlap = args.has("--overlap");
+            (void)apply_rewriter_args(args, cfg);
 
             const RewriterRun run = run_rewriter(cfg, "pair", {{"--left", &a}, {"--right", &b}});
             std::istringstream in(run.output);
@@ -128,12 +131,13 @@ namespace qcanopy::cli {
         }
 
         int classify_cmd(int argc, const char* const* argv) {
-            const Args args(argc, argv, {"--overlap", "--json"}, {});
+            const Args args(argc, argv, {"--overlap", "--json"}, {"--rewrite-classes"});
             if (args.help()) { std::cout << help; return kExitOk; }
             args.expect_positional(1, 1, "one circuit file");
             const Circuit c = load_circuit(args.positional()[0]);
             RewriterConfig cfg = default_rewriter_config();
             cfg.overlap = args.has("--overlap");
+            if (auto v = args.get("--rewrite-classes")) cfg.classes = *v;
 
             const RewriterRun run = run_rewriter(cfg, "classify", {{"--dag", &c}});
             if (args.has("--json")) {
