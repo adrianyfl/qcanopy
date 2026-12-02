@@ -31,6 +31,7 @@
 #include "qcanopy/reuse.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <iosfwd>
 #include <stdexcept>
 #include <string>
@@ -44,13 +45,22 @@ namespace qcanopy::cli {
         using std::runtime_error::runtime_error;
     };
 
+    // Which pair prover run.py uses (--rewrite-mode). On the benchmark pairs guided proved
+    // exactly what the original proved, about twice as fast (its search after peeling is 0.25 s
+    // instead of 6 s), so it is the default. Regions left random pairs the other two prove.
+    enum class RewriterMode : uint8_t {
+        Original,   // the original matcher and class catalog
+        Guided,     // fixed-member frontier links (--boundary-guided), compact compiler catalog
+        Regions,    // C++ region search toward A, then guided cancellation (--region-rewrite)
+    };
+    const char* rewriter_mode_name(RewriterMode mode);   // "original" | "guided" | "regions"
+
     struct RewriterConfig {
         std::string python;       // interpreter (looked up on PATH if it has no '/')
         std::string dir;          // directory holding run.py
-        bool overlap = false;     // pass --enable-overlap
-        bool boundary_guided = false; // fixed-member frontier matching; overlap allows partial members
-        bool region_rewrite = false;
-        int region_threads = 1;
+        bool overlap = false;     // pass --enable-overlap (guided: may consume part of a member)
+        RewriterMode mode = RewriterMode::Guided;
+        int region_threads = 1;   // region search workers (Regions only)
         std::string region_binary;
         std::string classes;      // optional --classes catalog (empty selects the Python default)
         std::string reuse_strategy = "balanced"; // single-circuit planner only
@@ -60,6 +70,16 @@ namespace qcanopy::cli {
 
     // $QCANOPY_PYTHON and $QCANOPY_REWRITER if set, else the paths found at configure time.
     RewriterConfig default_rewriter_config();
+
+    class Args;   // common.hpp
+
+    // Applies the pair-prover options shared by `check` and `rewrite prove` to cfg:
+    // --rewrite-mode original|guided|regions, its aliases --boundary-guided (guided) and
+    // --rewrite-regions (regions), --rewrite-threads N (regions only, 1..64), --overlap and
+    // --rewrite-classes FILE. Returns true if an option that asks for rewriting was given
+    // (--overlap, an alias, or --rewrite-classes; --rewrite-mode only picks the prover).
+    // Throws UsageError for conflicting or invalid values.
+    bool apply_rewriter_args(const Args& args, RewriterConfig& cfg);
 
     struct PairProof {
         bool proved = false;          // verdict was equivalent_up_to_global_phase

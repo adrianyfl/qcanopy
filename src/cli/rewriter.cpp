@@ -1,5 +1,7 @@
 #include "rewriter.hpp"
 
+#include "common.hpp"              // Args, UsageError, parse_uint
+
 #include "json.hpp"                // src/generator: private strict JSON reader
 #include "qcanopy/dataset_io.hpp"  // write_ir
 
@@ -184,6 +186,41 @@ namespace qcanopy::cli {
         return cfg;
     }
 
+    const char* rewriter_mode_name(RewriterMode mode) {
+        switch (mode) {
+            case RewriterMode::Original: return "original";
+            case RewriterMode::Guided: return "guided";
+            case RewriterMode::Regions: break;
+        }
+        return "regions";
+    }
+
+    bool apply_rewriter_args(const Args& args, RewriterConfig& cfg) {
+        const bool guided = args.has("--boundary-guided"), regions = args.has("--rewrite-regions");
+        if (guided && regions) throw UsageError("select --boundary-guided or --rewrite-regions");
+        if (auto v = args.get("--rewrite-mode")) {
+            if (*v == "original") cfg.mode = RewriterMode::Original;
+            else if (*v == "guided") cfg.mode = RewriterMode::Guided;
+            else if (*v == "regions") cfg.mode = RewriterMode::Regions;
+            else throw UsageError("--rewrite-mode expects original, guided or regions, got '" + *v + "'");
+            if ((guided && cfg.mode != RewriterMode::Guided) || (regions && cfg.mode != RewriterMode::Regions))
+                throw UsageError(std::string(guided ? "--boundary-guided" : "--rewrite-regions") +
+                                 " contradicts --rewrite-mode " + *v);
+        }
+        if (guided) cfg.mode = RewriterMode::Guided;
+        if (regions) cfg.mode = RewriterMode::Regions;
+        if (auto v = args.get("--rewrite-threads")) {
+            const auto n = parse_uint("--rewrite-threads", *v);
+            if (n < 1 || n > 64) throw UsageError("--rewrite-threads must be between 1 and 64");
+            if (cfg.mode != RewriterMode::Regions)
+                throw UsageError("--rewrite-threads requires --rewrite-mode regions");
+            cfg.region_threads = static_cast<int>(n);
+        }
+        cfg.overlap = args.has("--overlap");
+        if (auto v = args.get("--rewrite-classes")) cfg.classes = *v;
+        return cfg.overlap || guided || regions || !cfg.classes.empty();
+    }
+
     PairProof parse_pair_proof(std::istream& in, int n, bool convert_residuals) {
         try {
             const json::Value root = json::Parser(in).parse();
@@ -257,8 +294,8 @@ namespace qcanopy::cli {
         if (!cfg.classes.empty()) { args.push_back("--classes"); args.push_back(cfg.classes); }
         if (command == "pair") {
             args.push_back("--native-output");
-            if (cfg.boundary_guided) args.push_back("--boundary-guided");
-            if (cfg.region_rewrite) {
+            if (cfg.mode == RewriterMode::Guided) args.push_back("--boundary-guided");
+            if (cfg.mode == RewriterMode::Regions) {
                 args.insert(args.end(), {"--region-rewrite", "--region-threads", std::to_string(cfg.region_threads)});
                 if (!cfg.region_binary.empty()) args.insert(args.end(), {"--region-binary", cfg.region_binary});
             }

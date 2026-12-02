@@ -44,8 +44,9 @@ Guided matching indexes fixed class members at the pair's prefix and suffix.
 Region rewriting partitions B, contracts matching local structures toward A's
 operator vocabulary, repairs partition boundaries, and runs guided cancellation.
 Region workers search and independently validate their witnesses in C++.
-Both modes use the compact verified catalog by default. The original matcher
-remains available with `--rewrite on` and optional `--overlap`.
+Both modes use the compact verified catalog by default. Guided is the native
+CLI's default mode; the original matcher remains available with
+`--rewrite-mode original` and optional `--overlap`.
 
 | Option | Meaning |
 |---|---|
@@ -53,12 +54,15 @@ remains available with `--rewrite on` and optional `--overlap`.
 | `--rewrite-regions` | Local region rewriting followed by guided matching |
 | `--rewrite-threads N` | Region search workers, 1–64; default 1; requires `--rewrite-regions` |
 | `--overlap` | Enable overlap matching; guided matching may consume part of a stored member |
+| `--rewrite-mode M` | `guided` (default), `original` or `regions`; selects the prover only |
 | `--rewrite-classes FILE` | Supply a verified class catalog |
 | `--threads N` | Simulator CPU threads; independent of rewrite workers |
 
-Select either guided or regional rewriting. Both imply `--rewrite on` unless an
-explicit rewrite policy is supplied. Without these options, the existing
-`check` automatic cost policy selects whether to rewrite.
+Select either guided or regional rewriting. `--boundary-guided` and
+`--rewrite-regions` imply `--rewrite on` unless an explicit rewrite policy is
+supplied; `--rewrite-mode` does not. Otherwise the `check` automatic cost policy
+selects whether to rewrite, using the selected mode's search budget, and always
+rewrites when simulating the pair would not fit in memory.
 
 Pair rewriting permits global-phase differences. Equal final SWAP mappings allow
 comparison of SWAP-free cores; otherwise the original layouts are retained.

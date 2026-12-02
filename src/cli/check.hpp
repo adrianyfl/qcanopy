@@ -16,13 +16,16 @@
 //        the CPU's threads (--threads, cpu_speedup), so the CPU below about 16-17 qubits.
 //        The GPU is not even probed for (about 0.065 s) unless the plan would use it and
 //        save more than the probe (should_probe_gpu).
-//      - Rewriter: only when a proof would save at least kRewriterRatio times its predicted
-//        cost (predict_rewriter_seconds, which grows with the gate count), since an
-//        inconclusive attempt saves nothing and step 5 still simulates one state of the
-//        full circuits.
+//      - Rewriter (--rewrite-mode, default guided): only when a proof would save at least
+//        kRewriterRatio times its predicted cost (predict_rewriter_seconds, which grows with
+//        the gate count and depends on the mode), since an inconclusive attempt saves
+//        nothing and step 5 still simulates one state of the full circuits.
 //    The plan also says how much memory step 4 needs (host_bytes, gpu_bytes). Before any
 //    work, a GPU plan that does not fit on the GPU falls back to the CPU (Device::Auto) or
-//    fails (--device gpu), and a plan that does not fit in RAM fails with a message.
+//    fails (--device gpu). A plan that does not fit in RAM fails with a message, unless the
+//    rewriter is allowed (--rewrite auto or on): then it runs whatever its cost, since a
+//    proof is the only way to a verdict (rewrite_forced), and the check fails only if it
+//    does not prove the pair.
 // 3. If the plan says so, the pair goes to the Python pair prover (rewriter.hpp), which
 //    removes common boundaries, gate/inverse pairs and library identities. If it proves the
 //    pair, step 4 is skipped. If it is inconclusive, only the residual it leaves is checked:
@@ -33,7 +36,9 @@
 // 5. The prover does not track global phase. So whenever it was used and the verdict is
 //    equivalent, A and B themselves are simulated on one Haar-random state to measure the
 //    phase. That run also guards against a wrong proof: if it disagrees, the verdict is
-//    NOT equivalent and rewriter_contradicted is set.
+//    NOT equivalent and rewriter_contradicted is set. It needs two states, so it can fit
+//    when step 4 did not; if it does not fit either, a proof stands without a phase
+//    (phase_measured false, phase_skipped_memory true).
 //
 // The cost model's constants are a CostModel (cost_model.hpp): built in, or measured on this
 // machine by `qcanopy calibrate` and loaded from its profile by run_check().
@@ -72,22 +77,29 @@ namespace qcanopy::cli {
     inline constexpr int kAutoChoiMaxQubits = 12;
 
     // Rewriter cost: CostModel::rewriter_start + rewriter_per_gate per gate of both circuits
-    // (built in: about 0.4 s and 83 us, measured with `python run.py pair` on the benchmark
-    // pairs: 11.7k gates 1.0 s, 173k 12.9 s, 463k 38.7 s). If at most kRewriterSearchGates
-    // gates are left after peeling, it also searches for a proof for up to
-    // kRewriterSearchSeconds (run.py --base-seconds), so tiny pairs take up to 6.6 s. These two
-    // are the rewriter's own settings, not properties of the machine.
+    // (built in: about 0.2 s and 110 us, the guided mode on random pairs of 2k-100k gates;
+    // `qcanopy calibrate` measures the default mode on this machine; the original prover was
+    // slower on every benchmark pair tried). If at most kRewriterSearchGates gates are left
+    // after peeling, it also searches for a proof, for as long as run.py's defaults for the
+    // mode (--base-seconds, plus --overlap-seconds with --overlap): 6 s + 8 s for the
+    // original prover, 0.25 s for guided and regions. These are the rewriter's own
+    // settings, not properties of the machine.
     inline constexpr std::size_t kRewriterSearchGates = 128;
-    inline constexpr double kRewriterSearchSeconds = 6.0;
+    inline constexpr double kOriginalSearchSeconds = 6.0;
+    inline constexpr double kOriginalOverlapSeconds = 8.0;
+    inline constexpr double kGuidedSearchSeconds = 0.25;   // guided and regions; no overlap budget
+
+    // Seconds the prover in cfg's mode searches when few gates are left (above).
+    double rewriter_search_seconds(const RewriterConfig& cfg);
 
     // Auto runs the rewriter when a proof would save at least kRewriterRatio times its
     // predicted cost: an inconclusive attempt saves nothing (on the benchmark pairs it proved
     // none of the large ones). For a few thousand gates this is about 1 s, as before.
     inline constexpr double kRewriterRatio = 2.0;
 
-    // Predicted seconds for the rewriter on a pair with `gates` gates in total. The search is
-    // counted only when it is certain (gates <= kRewriterSearchGates).
-    double predict_rewriter_seconds(const CostModel& m, std::size_t gates);
+    // Predicted seconds for the rewriter (cfg: mode and --overlap) on a pair with `gates` gates
+    // in total. The search is counted only when it is certain (gates <= kRewriterSearchGates).
+    double predict_rewriter_seconds(const CostModel& m, std::size_t gates, const RewriterConfig& cfg);
 
     enum class Method : uint8_t {
         Auto,     // Choi when cheap (above), otherwise the input states
@@ -121,7 +133,10 @@ namespace qcanopy::cli {
         bool model_calibrated = false;                         // model came from a profile
         std::string profile;                                   // --profile FILE ("" = default)
         bool use_profile = true;                               // false: --no-profile
-        RewriterConfig rewriter = default_rewriter_config();   // interpreter, run.py dir, --overlap
+        RewriterConfig rewriter = default_rewriter_config();   // interpreter, run.py dir, mode, --overlap
+        // RAM to plan with, in bytes; 0 asks the OS (available_memory()). Lets tests reach the
+        // paths taken when the check does not fit.
+        std::uint64_t memory_limit = 0;
         bool json = false;
         bool quiet = false;
         bool help = false;                                     // --help was given; nothing else is valid
@@ -152,8 +167,11 @@ namespace qcanopy::cli {
         RewriteStatus rewrite = RewriteStatus::Skipped;
         std::string rewrite_error;         // why, if rewrite == Failed
         std::size_t proof_steps = 0;       // steps the prover recorded
+        bool rewrite_forced = false;       // the rewriter ran only because step 4 does not fit in RAM
         bool phase_measured = false;       // step 5 ran
+        bool phase_skipped_memory = false; // step 5 was needed but does not fit in RAM either
         bool rewriter_contradicted = false;  // step 5 found the pair NOT equivalent after all
+        std::uint64_t memory_available = 0;  // RAM the plan was checked against (0: unknown)
         int qubits = 0;
         std::size_t gates_a = 0, gates_b = 0;          // as parsed
         std::size_t residual_a = 0, residual_b = 0;    // checked in step 4 (= gates_* unless rewritten)
@@ -184,7 +202,8 @@ namespace qcanopy::cli {
 
     // Runs steps 2 to 5 above. Throws std::invalid_argument if a.n != b.n, UsageError for an
     // impossible plan, and std::runtime_error for --device gpu without a GPU or when the plan
-    // does not fit in memory (checked before any work).
+    // does not fit in memory (checked before any work with --rewrite off; otherwise after
+    // the rewriter, if it did not prove the pair).
     CheckOutcome check_circuits(const Circuit& a, const Circuit& b, const CheckOptions& opts);
 
     // Loads opts.file_a / opts.file_b, checks them, and writes the report to `out`

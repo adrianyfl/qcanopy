@@ -17,7 +17,8 @@ QASM 2/3 or JSON IR v1 → parser → native Circuit
 rewrite output without running the checker. `--boundary-guided` selects global
 frontier links; `--rewrite-regions --rewrite-threads N` selects local C++ region
 search, independent witness replay, boundary repair, and final guided matching.
-The original automatic rewrite policy remains available.
+Guided is the default mode (`--rewrite-mode guided|original|regions`); the
+automatic policy decides whether to rewrite from the mode's predicted cost.
 
 | Field | Contract |
 |---|---|

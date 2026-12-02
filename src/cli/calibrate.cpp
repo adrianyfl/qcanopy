@@ -12,9 +12,9 @@
 //      across threads wins by 10% gives split_min_qubits.
 //   4. GPU: two gate counts per size; the slope is the cost per gate, fitted as
 //      gpu_per_gate + amplitudes * gpu_per_gate_amp, and the intercept the cost per call.
-//   5. Rewriter: run.py pair on unrelated random circuits of growing size (it then peels and
-//      cancels without a proof search, the cost check must plan for), fitted as start-up plus
-//      a cost per gate.
+//   5. Rewriter: run.py pair, in the mode check uses by default (guided), on unrelated random
+//      circuits of growing size (it then peels and cancels without a proof search, the cost
+//      check must plan for), fitted as start-up plus a cost per gate.
 // Then held-out runs are compared with the fitted model's predictions, and the choices the
 // model implies (GPU crossover, rewriter, Choi) are printed.
 
@@ -393,7 +393,7 @@ namespace qcanopy::cli {
                 std::vector<std::size_t> sizes = s_.quick ? std::vector<std::size_t>{2000, 20000}
                                                           : std::vector<std::size_t>{2000, 20000, 100000};
                 std::vector<double> x, y;
-                std::cout << "Rewriter:";
+                std::cout << "Rewriter (" << rewriter_mode_name(cfg.mode) << "):";
                 for (const std::size_t total : sizes) {
                     const Circuit a = random_circuit(12, total / 2, 500 + total), b = random_circuit(12, total / 2, 501 + total);
                     try {
