@@ -1,0 +1,96 @@
+{
+  "classes": 1365,
+  "new_classes": 9,
+  "new_members": 26,
+  "delta_sha256": "f3a882741555f88d18cf1cf2f8bb57f66dd1de9688c54e55ee0f0f72d2193557",
+  "checks": [
+    {
+      "class_id": "compiler_u2",
+      "result": "exact"
+    },
+    {
+      "class_id": "compiler_single_fusion_0",
+      "result": "exact"
+    },
+    {
+      "class_id": "compiler_single_fusion_1",
+      "result": "exact"
+    },
+    {
+      "class_id": "compiler_single_fusion_2",
+      "result": "exact"
+    },
+    {
+      "class_id": "eq_b5b02ccb38ea17cb",
+      "member": "compiler_phase_1",
+      "result": "exact"
+    },
+    {
+      "class_id": "eq_b5b02ccb38ea17cb",
+      "member": "compiler_fused_2",
+      "result": "exact"
+    },
+    {
+      "class_id": "eq_b5b02ccb38ea17cb",
+      "member": "compiler_phase_2",
+      "result": "exact"
+    },
+    {
+      "class_id": "compiler_cv",
+      "member": "decomposition",
+      "result": "exact"
+    },
+    {
+      "class_id": "compiler_cv",
+      "member": "fused",
+      "result": "exact"
+    },
+    {
+      "class_id": "compiler_cv",
+      "member": "phase",
+      "result": "exact"
+    },
+    {
+      "class_id": "compiler_cvdg",
+      "member": "decomposition",
+      "result": "exact"
+    },
+    {
+      "class_id": "compiler_cvdg",
+      "member": "fused",
+      "result": "exact"
+    },
+    {
+      "class_id": "compiler_cvdg",
+      "member": "phase",
+      "result": "exact"
+    },
+    {
+      "class_id": "eq_69713a424c6902a5",
+      "member": "compiler_periodic_phase",
+      "result": "exact"
+    },
+    {
+      "class_id": "compiler_mcx_4",
+      "method": "exact complete diagonal unitary, integer phase arithmetic; H Z H = X",
+      "columns_checked": 16,
+      "equivalence": "exact"
+    },
+    {
+      "class_id": "compiler_mcx_5",
+      "method": "exact complete diagonal unitary, integer phase arithmetic; H Z H = X",
+      "columns_checked": 32,
+      "equivalence": "exact"
+    },
+    {
+      "class_id": "compiler_mcx_6",
+      "method": "exact complete diagonal unitary, integer phase arithmetic; H Z H = X",
+      "columns_checked": 64,
+      "equivalence": "exact"
+    }
+  ],
+  "tolerance": null,
+  "sha256": "67a600047141d98cd4f96cdcfea794431554f683a78676ef7fcfde3cd8b19c19",
+  "semantics": "Exact symbolic identities. No decimal-to-pi snapping. Multi-control templates are full-unitary, require no initialized ancilla.",
+  "origin": "Observed U2/phase fusion and unsupported controlled V and multi-control X; formulas checked against the MQT Core gate definitions."
+}

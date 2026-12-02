@@ -2,7 +2,7 @@
 //
 // The rewriting module has no in-process C++ bindings, so this runs
 //
-//     <python> <dir>/run.py pair --left A.json --right B.json --input-format qcanopy-ir -o out.json
+//     <python> <dir>/run.py pair --left A.json --right B.json --input-format qcanopy-ir --native-output -o out.json
 //
 // as a child process (no shell), exchanging circuits as JSON IR v1 (dataset_io.hpp, write_ir).
 // run_rewriter() runs any run.py command the same way (`qcanopy rewrite classify` uses it).
@@ -13,12 +13,14 @@
 //    Every step replaces a region by one equal to it UP TO PHASE, so A ~ B iff residual_A ~
 //    residual_B, but the phase between A and B is NOT tracked: residual global phases are
 //    meaningless and are set to 0 here.
+//    The symbolic proof DAGs remain unchanged. A separate numerical native_residuals
+//    object lowers library gates to the simulator basis and preserves opaque matrices.
 //
 // 2. Coordinates. If the prover compared SWAP-free cores (layout.cores_used), both residuals
 //    are on core wires with the same final permutation, so the equivalence above still holds.
 //
 // 3. Failure. Any problem (no interpreter, prover error, unexpected output, or a residual
-//    gate the IR cannot represent, e.g. a library gate introduced with --overlap) throws
+//    gate with no verified native lowering, or approximate parameter normalization) throws
 //    RewriterError. Callers should then fall back to checking the original circuits.
 //
 // Only implemented on POSIX systems; elsewhere prove_pair() always throws RewriterError.
@@ -26,6 +28,7 @@
 #pragma once
 
 #include "qcanopy/ir.hpp"
+#include "qcanopy/reuse.hpp"
 
 #include <cstddef>
 #include <iosfwd>
@@ -45,6 +48,14 @@ namespace qcanopy::cli {
         std::string python;       // interpreter (looked up on PATH if it has no '/')
         std::string dir;          // directory holding run.py
         bool overlap = false;     // pass --enable-overlap
+        bool boundary_guided = false; // fixed-member frontier matching; overlap allows partial members
+        bool region_rewrite = false;
+        int region_threads = 1;
+        std::string region_binary;
+        std::string classes;      // optional --classes catalog (empty selects the Python default)
+        std::string reuse_strategy = "balanced"; // single-circuit planner only
+        std::string reuse_semantic = "auto";
+        bool force_reuse = false;
     };
 
     // $QCANOPY_PYTHON and $QCANOPY_REWRITER if set, else the paths found at configure time.
@@ -81,5 +92,9 @@ namespace qcanopy::cli {
     // RewriterError on any other exit status or if the rewriter cannot be started.
     RewriterRun run_rewriter(const RewriterConfig& cfg, const std::string& command,
                              const std::vector<std::pair<std::string, const Circuit*>>& inputs);
+
+    // Single-circuit planning is distinct from pair cancellation. Preserves global phase.
+    PrefixReusePlan parse_prefix_reuse_plan(std::istream& json, int n);
+    PrefixReusePlan prepare_prefix_reuse(const Circuit& circuit, const RewriterConfig& cfg);
 
 } // namespace qcanopy::cli

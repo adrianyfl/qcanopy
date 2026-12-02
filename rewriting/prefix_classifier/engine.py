@@ -12,7 +12,7 @@ from itertools import permutations
 import time
 
 from .model import (CircuitDAG, ClassLibrary, InputError, Variable, canonical_json,
-                    digest, param_equal)
+                    digest, param_equal, canonical_param_json)
 
 
 @dataclass(frozen=True)
@@ -27,12 +27,20 @@ class Limits:
     max_extension_attempts: int = 1000000
     time_limit_seconds: float = 5.0
 
+    # Zero searches the whole DAG. Positive values restrict seed gates to
+    # this many dependency layers from either end of the residual circuit.
+    boundary_layers: int = 0
+    orient_patterns: bool = False
+
     def validate(self):
         for key, value in asdict(self).items():
-            if key == "time_limit_seconds":
+            if key == "orient_patterns":
+                if type(value) is not bool:
+                    raise InputError("orient_patterns must be boolean")
+            elif key == "time_limit_seconds":
                 if type(value) not in (int, float) or not (0 < value < float("inf")):
                     raise InputError("time_limit_seconds must be positive and finite")
-            elif type(value) is not int or value < (0 if key == "max_rounds" else 1):
+            elif type(value) is not int or value < (0 if key in ("max_rounds", "boundary_layers") else 1):
                 raise InputError(f"{key}: invalid limit")
         if self.max_qubits > 6:
             raise InputError("v1 caps max_qubits at 6 to bound wire canonicalization")
@@ -94,6 +102,18 @@ class _Run:
                 scan.append(dag.order[right])
             left, right = left + 1, right - 1
         self.gate_index = defaultdict(list)
+        self.seed_window = None
+        if limits.boundary_layers:
+            self.seed_window = set()
+            for order, neighbors in ((dag.order, dag.predecessors),
+                                     (reversed(dag.order), dag.successors)):
+                depths = {}
+                for gid in order:
+                    depths[gid] = 1 + max((depths[g] for g in neighbors[gid]), default=0)
+                    if depths[gid] <= limits.boundary_layers:
+                        self.seed_window.add(gid)
+            scan = [gid for gid in scan if gid in self.seed_window]
+            self.counts["seed_window_gates"] = len(scan)
         for gid in scan:
             gate = dag.by_id[gid]
             self.gate_index[gate.op, len(gate.qubits), len(gate.params)].append(gid)
@@ -135,25 +155,42 @@ class _Run:
             self.counts["members_outside_bounds"] += 1
             return
 
+        if self.seed_window is not None and any(
+                (g.op, len(g.qubits), len(g.params)) not in self.gate_index for g in pattern.nodes):
+            return
+
+        order, pattern_prev = pattern.order, pattern.prev
+        forward, backward = self.dag.next, self.dag.prev
+        if self.limits.orient_patterns:
+            roots = sum(not pattern.predecessors[g] for g in order)
+            sinks = sum(not pattern.successors[g] for g in order)
+            if sinks < roots:
+                # At a join, start at the output and follow known wire neighbors.
+                # Wire and parameter bindings continue to use the original DAG.
+                order, pattern_prev = order[::-1], pattern.next
+                forward, backward = backward, forward
+
         def visit(position, matched, wires, reverse, bindings):
             self.check()
-            if position == len(pattern.order):
+            if position == len(order):
                 gates = frozenset(matched.values())
                 if self.convex(gates):
                     yield gates, tuple(wires[q] for q in range(pattern.num_qubits)), tuple(
                         (p, bindings[p]) for p in eqclass.parameters)
                 return
-            pid = pattern.order[position]
+            pid = order[position]
             p = pattern.by_id[pid]
             forced = set()
             for q in p.qubits:
-                previous = pattern.prev.get((pid, q))
+                previous = pattern_prev.get((pid, q))
                 if previous is not None:
-                    successor = self.dag.next.get((matched[previous], wires[q]))
+                    successor = forward.get((matched[previous], wires[q]))
                     if successor is None:
                         return
                     forced.add(successor)
             if len(forced) > 1:
+                return
+            if self.seed_window is not None and forced and not forced <= self.seed_window:
                 return
             candidates = sorted(forced) if forced else self.gate_index[p.op, len(p.qubits), len(p.params)]
             for gid in candidates:
@@ -170,8 +207,8 @@ class _Run:
                         valid = False
                         break
                     w[local], rev[actual] = actual, local
-                    previous = pattern.prev.get((pid, local))
-                    if previous is not None and self.dag.prev.get((gid, actual)) != matched[previous]:
+                    previous = pattern_prev.get((pid, local))
+                    if previous is not None and backward.get((gid, actual)) != matched[previous]:
                         valid = False
                         break
                 if not valid:
@@ -197,7 +234,8 @@ class _Run:
                 self.check()
                 self.counts["members_started"] += 1
                 for gates, wires, params in self.match_member(eqclass, member):
-                    key = (eqclass.id, gates, wires, params)
+                    key = (eqclass.id, gates, wires, tuple((name,canonical_json(canonical_param_json(value)))
+                                                           for name,value in params))
                     if key in self.occ_keys:
                         continue
                     if len(self.occurrences) >= self.limits.max_matches:
@@ -235,7 +273,7 @@ class _Run:
         for order in permutations(qubits):
             self.check()
             mapping = {q: i for i, q in enumerate(order)}
-            payloads = [{"class_id": a.class_id, "bindings": dict(a.bindings),
+            payloads = [{"class_id": a.class_id, "bindings": {k:canonical_param_json(v) for k,v in a.bindings},
                          "qubits": [mapping[q] for q in a.qubits]} for a in atoms]
             labels = [canonical_json(p) for p in payloads]
             degrees = [len(ps) for ps in predecessors]
@@ -446,7 +484,7 @@ class _Run:
 
 
 def classify(dag: CircuitDAG, library: ClassLibrary, limits=None, *, on_round=None,
-             enable_overlap=False, overlap_limits=None):
+             enable_overlap=False, overlap_limits=None, parameter_tolerance=None):
     """Classify a supplied DAG using a trusted, fixed supplied class library.
 
     Return a JSON-compatible result. Budget exhaustion returns a sound partial
@@ -456,6 +494,14 @@ def classify(dag: CircuitDAG, library: ClassLibrary, limits=None, *, on_round=No
     and whole-window alternatives in 'rewrite_candidates'. Original labels and
     top-level completion status continue to describe the baseline classifier.
     """
+    if parameter_tolerance is not None:
+        from .normalization import normalize_inputs
+        dags,library,audit=normalize_inputs((dag,),library,parameter_tolerance)
+        result=classify(dags[0],library,limits,on_round=on_round,enable_overlap=enable_overlap,overlap_limits=overlap_limits)
+        result['normalization']=audit
+        result['normalized_dag']=dags[0].to_dict()
+        result['input_relation']='exact' if audit['exact'] else 'bounded_parameter_perturbation'
+        return result
     if type(enable_overlap) is not bool:
         raise InputError("enable_overlap must be a boolean")
     if overlap_limits is not None and not enable_overlap:

@@ -4,3 +4,7 @@ build-*/
 .tools/
 generated/
 __pycache__/
+
+# Local research tools; the runtime and regression tests are shipped separately.
+/rewriting/benchmarks/
+/rewriting/egg_rewriter/

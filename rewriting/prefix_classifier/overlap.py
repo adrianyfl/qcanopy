@@ -5,7 +5,7 @@ import heapq
 import time
 
 from .engine import Limits, _Run
-from .model import CircuitDAG, InputError, Variable, canonical_json, digest, param_json
+from .model import CircuitDAG, InputError, Variable, canonical_json, digest, param_json, canonical_param_json
 
 
 @dataclass(frozen=True)
@@ -123,7 +123,7 @@ def _replace(dag, consumed, member, qubits, bindings, prefix):
 def _structure(dag):
     """ID-independent structure, retaining ordered local ports and exact parameters."""
     labels = {g.id: {"op": g.op, "qubits": list(g.qubits),
-                     "params": [param_json(p) for p in g.params]} for g in dag.nodes}
+                     "params": [canonical_param_json(p) for p in g.params]} for g in dag.nodes}
     degrees = {g: len(dag.predecessors[g]) for g in dag.order}
     ready = [(canonical_json(labels[g]), g) for g in dag.order if not degrees[g]]
     heapq.heapify(ready)
