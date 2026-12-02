@@ -99,10 +99,10 @@ namespace qcanopy::cli {
     double predict_seconds(const CostModel& m, int qubits, std::size_t gates, std::size_t runs, bool gpu,
                            int threads = 1);
 
-    // Whether probing for a GPU can pay for itself when the best CPU option is predicted to
-    // take cpu_seconds: the GPU can never take less than its fixed costs, so below those the
-    // probe alone would make the run slower.
-    bool gpu_worth_probing(const CostModel& m, double cpu_seconds);
+    // Whether probing for a GPU (m.gpu_probe, paid even when none is found) can pay for itself
+    // when the work is predicted to take cpu_seconds on the CPU and gpu_seconds on the GPU
+    // (start-up included): only if the GPU would save more than the probe costs.
+    bool gpu_worth_probing(const CostModel& m, double cpu_seconds, double gpu_seconds);
 
     // The device for that work: Gpu and Cpu are honoured (allow_gpu() checks Gpu first); Auto
     // picks the GPU iff gpu_present and the model predicts it is faster.

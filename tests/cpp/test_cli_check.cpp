@@ -329,12 +329,23 @@ namespace {
         CHECK(!should_probe_gpu(2, 10, 10, o));
         CHECK(!should_probe_gpu(8, 1000, 1000, o));   // CPU Choi 0.2 s: not enough
         CHECK(should_probe_gpu(20, 1000, 1000, o));
+        // 10-12 qubits: the Choi check on 2n qubits would be slow on the CPU, but the plan
+        // takes the input states there, which the GPU cannot beat; probing was wasted.
+        for (const int n : {10, 11, 12}) {
+            CHECK(!plan_check(n, 1000, 1000, o, true).gpu);
+            CHECK(!should_probe_gpu(n, 1000, 1000, o));
+        }
+        // The GPU must save more than the probe costs.
+        CheckOptions slow_probe = o;
+        slow_probe.model.gpu_probe = 1000.0;
+        CHECK(plan_check(20, 1000, 1000, slow_probe, true).gpu && !should_probe_gpu(20, 1000, 1000, slow_probe));
         CheckOptions d;
         d.device = Device::Gpu;
         CHECK(should_probe_gpu(2, 10, 10, d));
         d.device = Device::Cpu;
         CHECK(!should_probe_gpu(20, 1000, 1000, d));
-        CHECK(!gpu_worth_probing(kBuiltIn, 0.1) && gpu_worth_probing(kBuiltIn, 1.0));
+        CHECK(gpu_worth_probing(kBuiltIn, 1.0, 0.3) && !gpu_worth_probing(kBuiltIn, 0.3, 0.25));
+        CHECK(!gpu_worth_probing(kBuiltIn, 0.1, 0.2));   // the GPU is slower
 
         // Options override the model.
         CheckOptions f;

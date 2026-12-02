@@ -13,8 +13,9 @@
 //      - Choi: used whenever it is cheap (kChoiFreeSeconds, or kChoiRatio times the states'
 //        cost). It is exact, but costs 4x per extra qubit, so in practice for small circuits.
 //      - Device: whichever is predicted faster, counting CUDA start-up (about 0.15 s) and
-//        the CPU's threads (--threads, cpu_speedup), so the CPU below about 16-17 qubits. The GPU is not even probed for (about 0.065 s) when
-//        the CPU plan costs less than the GPU's fixed costs (should_probe_gpu).
+//        the CPU's threads (--threads, cpu_speedup), so the CPU below about 16-17 qubits.
+//        The GPU is not even probed for (about 0.065 s) unless the plan would use it and
+//        save more than the probe (should_probe_gpu).
 //      - Rewriter: only when a proof would save at least kRewriterRatio times its predicted
 //        cost (predict_rewriter_seconds, which grows with the gate count), since an
 //        inconclusive attempt saves nothing and step 5 still simulates one state of the
@@ -177,8 +178,8 @@ namespace qcanopy::cli {
                          bool gpu_present);
 
     // Whether check_circuits() should ask the driver for a GPU: always for --device gpu, never
-    // for --device cpu, and for auto only if the costliest option the plan could move to the
-    // GPU is predicted to take longer on the CPU than the GPU's fixed costs plus the probe.
+    // for --device cpu, and for auto only if the plan made as if a GPU were present uses it
+    // and is predicted to beat the CPU-only plan by more than the probe costs.
     bool should_probe_gpu(int n, std::size_t gates_a, std::size_t gates_b, const CheckOptions& opts);
 
     // Runs steps 2 to 5 above. Throws std::invalid_argument if a.n != b.n, UsageError for an

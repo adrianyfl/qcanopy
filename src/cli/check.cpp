@@ -302,16 +302,12 @@ namespace qcanopy::cli {
 
     bool should_probe_gpu(int n, std::size_t gates_a, std::size_t gates_b, const CheckOptions& opts) {
         if (opts.device != Device::Auto) return opts.device == Device::Gpu;
-        const std::size_t gates = gates_a + gates_b;
-        // The options a GPU could take over: the input states always, the Choi check when the
-        // plan could pick it.
-        const int threads = choose_threads(opts.threads, opts.model);
-        const std::size_t runs = stimulus_size(n, opts);
-        double cpu = opts.method == Method::Choi ? 0.0 : predict_seconds(opts.model, n, gates, runs, false, threads);
-        const bool choi_possible = opts.method == Method::Choi ||
-                                   (opts.method == Method::Auto && 2 * n <= kMaxQubits && n <= kAutoChoiMaxQubits);
-        if (choi_possible) cpu = std::max(cpu, predict_seconds(opts.model, 2 * n, gates, 1, false, threads));
-        return gpu_worth_probing(opts.model, cpu);
+        // Plan as if a GPU were there. Comparing with the costliest CPU option instead (the
+        // Choi check on 2n qubits) probed at 10-12 qubits for plans that then ran on the CPU.
+        const CheckPlan with_gpu = plan_check(n, gates_a, gates_b, opts, true);
+        if (!with_gpu.gpu) return false;
+        const CheckPlan cpu_only = plan_check(n, gates_a, gates_b, opts, false);
+        return gpu_worth_probing(opts.model, cpu_only.seconds, with_gpu.seconds);
     }
 
     CheckPlan plan_check(int n, std::size_t gates_a, std::size_t gates_b, const CheckOptions& opts,

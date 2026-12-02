@@ -112,7 +112,9 @@ namespace qcanopy::cli {
             const Circuit c = load_circuit(file);
             // Probe for a GPU only if it could pay for itself, and fail fast without the memory.
             const bool probe = device == Device::Gpu ||
-                               gpu_worth_probing(model, predict_seconds(model, c.n, c.size(), 1, false, threads));
+                               (device == Device::Auto &&
+                                gpu_worth_probing(model, predict_seconds(model, c.n, c.size(), 1, false, threads),
+                                                  predict_seconds(model, c.n, c.size(), 1, true)));
             const bool gpu_present = allow_gpu(device) && probe && Simulator::gpu_available();
             require_memory(state_bytes(c.n)*(reuse_requested?2:1) + static_cast<std::uint64_t>(c.size()) * sizeof(Gate),
                            "a state of 2^" + std::to_string(c.n) + " amplitudes");
