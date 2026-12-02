@@ -1,0 +1,29 @@
+{
+  "schema": "qcanopy-calibration/1",
+  "qcanopy_version": "0.1.0",
+  "created": "2026-12-01T16:04:17Z",
+  "quick": false,
+  "machine": {"cpu": "AMD Ryzen 7 9700X 8-Core Processor", "logical_cpus": 16, "default_threads": 8, "l3_bytes": 33554432, "openmp": true, "cuda": true, "gpu": "NVIDIA GeForce RTX 4070"},
+  "model": {
+    "cpu_per_gate_amp": 1.2577218212890625e-09,
+    "cpu_thread_gain": 0.87541080439553243,
+    "cpu_max_speedup": 4.7474938661588642,
+    "cpu_max_speedup_large": 2.3226462488969508,
+    "cpu_cache_qubits": 21,
+    "split_min_qubits": 10,
+    "threads": 12,
+    "gpu_per_gate": 4.1267865166893999e-06,
+    "gpu_per_gate_amp": 5.4071328140005655e-11,
+    "gpu_per_check": 0.0034313370000000065,
+    "gpu_startup": 0.196269313,
+    "gpu_probe": 0.063050729,
+    "rewriter_start": 0.3573694377076248,
+    "rewriter_per_gate": 8.2431470056475999e-05
+  },
+  "validation": [
+    {"what": "CPU, 15 qubits, 8529 gates, 12 threads", "predicted": 0.074040310778739113, "measured": 0.071098243000000005},
+    {"what": "CPU, 19 qubits, 567 gates, 12 threads", "predicted": 0.078754097711891347, "measured": 0.070243227000000005},
+    {"what": "GPU, 17 qubits, 3001 gates", "predicted": 0.037084621939607321, "measured": 0.031707385999999997},
+    {"what": "GPU, 21 qubits, 3001 gates", "predicted": 0.35611660098494374, "measured": 0.35261496399999998}
+  ]
+}

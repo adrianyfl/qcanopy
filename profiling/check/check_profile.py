@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""Profile `qcanopy check` on the structured benchmark pairs and compare it with MQT QCEC.
+"""Profile `qcanopy check` on benchmark pairs and compare it with MQT QCEC.
 
-The pairs are the ones the QCEC profiler ran on branch profile/mqt-qcec
-(profiling/benchmarks/build_pairs.py, suite "structured"; 378 datasets of 3 pairs each:
-one compiled, equivalent B and two non-equivalent ones). This script runs them through the
-`qcanopy` CLI under several configurations, with the same order and auto-skip rules as the
-QCEC run, so the two can be compared check by check.
+The pairs are ones the QCEC profiler ran on branch profile/mqt-qcec, so the two can be compared
+check by check. Two kinds of dataset folder work, told apart by their manifests:
+  structured    profiling/benchmarks/build_pairs.py, suite "structured": 378 datasets from MQT
+                Bench and the Feynman suite, 3 pairs each (one compiled, equivalent B and two
+                non-equivalent ones). QCEC run 20261126-164522-structured.
+  gate-scaling  random pairs from qcanopy_generate, one dataset per (qubits, gates) point, half
+                equivalent. QCEC runs 20261114-*-gate-scaling* (simulation checker only).
+This script runs them through the `qcanopy` CLI under several configurations, with the same
+order and auto-skip rules as the QCEC run.
 
-    check_profile.py run --datasets DIR [--configs SET] [--profile FILE] [--qcanopy BIN]
+    check_profile.py run --datasets DIR [--configs SET] [--profile FILE] [--timeout S] [--qcanopy BIN]
     check_profile.py run --resume RUN_DIR
     check_profile.py summary RUN_DIR
     check_profile.py compare RUN_DIR QCEC_RESULTS_JSONL [--out FILE]
@@ -27,11 +31,14 @@ Standard library only. Linux only for `run` (resource limits, oom_score_adj, wai
 Rules, mirroring profiling/qcec/sweeps/structured.toml:
   - Datasets run in order of (qubits, gates, name); each pair runs under every
     configuration in turn, so drift hits all configurations alike.
-  - Timeout 300 s per check. qcanopy has no internal time limit, so the process (and the
-    Python rewriter it may have started) is killed at the timeout.
-  - A series (configuration x suite x family x variant) that times out twice at one size
-    skips that size's remaining pairs and every larger size.
-  - Out of memory at q qubits skips every larger size of that series.
+  - Timeout 300 s per check (--timeout). qcanopy has no internal time limit, so the process
+    (and the Python rewriter it may have started) is killed at the timeout.
+  - Structured: a series (configuration x suite x family x variant) that times out twice at
+    one size skips that size's remaining pairs and every larger size; out of memory at q
+    qubits skips every larger size of that series.
+  - Gate scaling: 2 timeouts at a (qubits, gates) point skip every point of that
+    configuration with at least as many qubits and gates. Out of memory skips nothing: it
+    costs milliseconds, so the real outcome is recorded.
   - Configurations with --device cpu get an 11 GB address-space cap per check, like QCEC.
     The others cannot (the CUDA driver reserves a large address space), so they rely on the
     container's memory limit; the runner protects itself from the OOM killer.
@@ -285,6 +292,18 @@ def measure_overhead(binary: str, tiny: Path, reps: int = 7) -> dict[str, float]
     return out
 
 
+def dataset_kind(datasets: list[tuple[str, dict, list[dict], Path]]) -> str:
+    """'structured' (build_pairs.py: suite/family/variant) or 'gate-scaling' (random pairs)."""
+    return "structured" if any("suite" in cfg for _, cfg, _, _ in datasets) else "gate-scaling"
+
+
+def case_gates(case: dict, side: str) -> int | None:
+    """Gate count of one side of a pair, from either manifest format."""
+    if "gates" in case:
+        return case["gates"].get(side)
+    return case.get("sharing", {}).get("raw", {}).get(f"{side}_gates")
+
+
 def cmd_run(args: argparse.Namespace) -> None:
     global CONFIGS
     binary = str(Path(args.qcanopy).resolve())
@@ -293,10 +312,14 @@ def cmd_run(args: argparse.Namespace) -> None:
         meta = json.loads((run_dir / "run.json").read_text())
         root = Path(meta["datasets"])
         CONFIGS = load_configs(meta)
+        datasets = find_datasets(root)
+        meta.setdefault("kind", dataset_kind(datasets))
     else:
         root = Path(args.datasets).resolve()
+        datasets = find_datasets(root)
+        kind = dataset_kind(datasets)
         stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-        run_dir = Path(args.out) / f"{stamp}-structured"
+        run_dir = Path(args.out) / f"{stamp}-{kind}"
         run_dir.mkdir(parents=True)
         configs = json.loads(json.dumps(CONFIG_SETS[args.configs]))
         profile = None
@@ -309,18 +332,19 @@ def cmd_run(args: argparse.Namespace) -> None:
             for c in configs.values():
                 c["args"] = [str(profile) if a == "{profile}" else a for a in c["args"]]
         CONFIGS = configs
-        meta = {"started": dt.datetime.now().isoformat(timespec="seconds"), "datasets": str(root),
+        meta = {"started": dt.datetime.now().isoformat(timespec="seconds"), "datasets": str(root), "kind": kind,
                 "qcanopy": binary, "config_set": args.configs, "configs": CONFIGS,
-                "profile": str(profile) if profile else None, "timeout_s": TIMEOUT_S,
+                "profile": str(profile) if profile else None, "timeout_s": args.timeout,
                 "skip_after_timeouts": SKIP_AFTER_TIMEOUTS, "cpu_memory_limit_gb": CPU_MEMORY_LIMIT_GB,
                 "host": host_info(), "git": git_info()}
+    timeout = meta.get("timeout_s", TIMEOUT_S)
+    gate_scaling = meta["kind"] == "gate-scaling"
     try:  # keep the runner alive if a check exhausts the container's memory
         with open("/proc/self/oom_score_adj", "w") as f:
             f.write("-1000")
     except OSError:
         print("[check-profile] note: cannot lower the runner's oom_score_adj (not root?)", flush=True)
 
-    datasets = find_datasets(root)
     max_q = args.max_qubits if args.max_qubits is not None else meta.get("max_qubits")
     if max_q is not None:
         meta["max_qubits"] = max_q
@@ -333,8 +357,8 @@ def cmd_run(args: argparse.Namespace) -> None:
         meta["overhead_s"] = measure_overhead(binary, tiny)
         meta["overhead_case"] = str(tiny.relative_to(root))
     (run_dir / "run.json").write_text(json.dumps(meta, indent=2))
-    print(f"[check-profile] {run_dir}\n[check-profile] {len(datasets)} datasets, configs {list(CONFIGS)}, "
-          f"overhead per process {meta['overhead_s']}", flush=True)
+    print(f"[check-profile] {run_dir}\n[check-profile] {len(datasets)} {meta['kind']} datasets, "
+          f"configs {list(CONFIGS)}, timeout {timeout:.0f} s, overhead per process {meta['overhead_s']}", flush=True)
 
     tasks = []
     for ds, cfg, cases, ds_dir in datasets:
@@ -346,21 +370,44 @@ def cmd_run(args: argparse.Namespace) -> None:
     results_path = run_dir / "results.jsonl"
     old = [json.loads(l) for l in results_path.read_text().splitlines() if l.strip()] if results_path.exists() else []
     done = {r["key"] for r in old}
-    timeouts_at: dict[tuple, collections.Counter] = collections.defaultdict(collections.Counter)
-    skip_from: dict[tuple, int] = {}
-    oom_at: dict[tuple, int] = {}
     by_key = {t["key"]: t for t in tasks}
 
-    def note(task: dict, rec: dict) -> None:
-        g, q = series_key(task["cfg"], task["config"]), task["cfg"]["qubits"]
+    # Auto-skip. A task sits at a point (qubits, gates) of a group. Structured: the group is a
+    # series (configuration x suite x family x variant) and gates don't count (always 0), so
+    # 2 timeouts at q qubits skip the rest of q and every larger size, and out of memory at q
+    # skips every larger size. Gate scaling: the group is the configuration, and 2 timeouts at
+    # (q, g) skip every point with at least q qubits and at least g gates. Out of memory skips
+    # nothing there: qcanopy's memory check fails in milliseconds, so the real outcome is cheap.
+    def group(task: dict) -> tuple:
+        return (task["config"],) if gate_scaling else series_key(task["cfg"], task["config"])
+
+    def point(task: dict) -> tuple[int, int]:
+        return task["cfg"]["qubits"], (task["cfg"].get("gates") or 0) if gate_scaling else 0
+
+    timeouts_at: dict[tuple, collections.Counter] = collections.defaultdict(collections.Counter)
+    timed_out: dict[tuple, list[tuple[int, int]]] = collections.defaultdict(list)
+    oom_at: dict[tuple, list[tuple[int, int]]] = collections.defaultdict(list)
+
+    def note(task: dict, rec: dict) -> bool:
+        g, p = group(task), point(task)
         if rec["outcome"] == "timeout":
-            timeouts_at[g][q] += 1
-            if timeouts_at[g][q] >= SKIP_AFTER_TIMEOUTS and q < skip_from.get(g, 1 << 30):
-                skip_from[g] = q
+            timeouts_at[g][p] += 1
+            if timeouts_at[g][p] == SKIP_AFTER_TIMEOUTS:
+                timed_out[g].append(p)
                 return True
-        if rec["outcome"] == "out_of_memory" and q < oom_at.get(g, 1 << 30):
-            oom_at[g] = q
+        if rec["outcome"] == "out_of_memory" and not gate_scaling:
+            oom_at[g].append(p)
         return False
+
+    def skip_reason(task: dict) -> str | None:
+        g, (q, n) = group(task), point(task)
+        for q0, n0 in timed_out[g]:
+            if q0 <= q and n0 <= n:
+                return f"timed out twice at {q0} qubits" + (f", {n0} gates" if gate_scaling else "")
+        for q0, n0 in oom_at[g]:
+            if q0 < q and n0 <= n:
+                return f"out of memory at {q0} qubits"
+        return None
 
     for r in old:
         if r["key"] in by_key:
@@ -372,28 +419,27 @@ def cmd_run(args: argparse.Namespace) -> None:
     with results_path.open("a") as out:
         for i, task in enumerate(pending, 1):
             cfg, case, name = task["cfg"], task["case"], task["config"]
-            g, q = series_key(cfg, name), cfg["qubits"]
+            q = cfg["qubits"]
+            a, b = task["dir"] / case["files"]["a"], task["dir"] / case["files"]["b"]
+            reason = None if q > 32 else skip_reason(task)
             if q > 32:   # qcanopy's IR limit: rejected while parsing, in milliseconds
-                res = run_qcanopy(binary, task["dir"] / case["files"]["a"], task["dir"] / case["files"]["b"],
-                                  CONFIGS[name]["args"], TIMEOUT_S, None)
-            elif q >= skip_from.get(g, 1 << 30):
-                res = {"status": "skipped", "error": f"timed out twice at {skip_from[g]} qubits"}
-            elif q > oom_at.get(g, 1 << 30):
-                res = {"status": "skipped", "error": f"out of memory at {oom_at[g]} qubits"}
+                res = run_qcanopy(binary, a, b, CONFIGS[name]["args"], timeout, None)
+            elif reason:
+                res = {"status": "skipped", "error": reason}
             else:
-                res = run_qcanopy(binary, task["dir"] / case["files"]["a"], task["dir"] / case["files"]["b"],
-                                  CONFIGS[name]["args"], TIMEOUT_S, memory_cap(name))
+                res = run_qcanopy(binary, a, b, CONFIGS[name]["args"], timeout, memory_cap(name))
             rec = {"key": task["key"], "dataset": task["dataset"], "case_id": case["case_id"], "config": name,
                    "qubits": q, "gates": cfg.get("gates"), **{k: cfg[k] for k in ("suite", "family", "variant", "size")
                                                                if k in cfg},
                    "expected": case["expected_relation"], "transform": case.get("transform", {}).get("kind"),
-                   "a_gates": case.get("gates", {}).get("a"), "b_gates": case.get("gates", {}).get("b"), **res}
+                   "a_gates": case_gates(case, "a"), "b_gates": case_gates(case, "b"), **res}
             rec["outcome"], rec["proof"] = classify(rec["expected"], rec)
             out.write(json.dumps(rec) + "\n")
             out.flush()
             if note(task, rec):
-                print(f"[check-profile] {name}: 2 timeouts at {q} qubits in {task['dataset']}; "
-                      f"skipping the rest of this series", flush=True)
+                where = f"{q} qubits" + (f", {cfg.get('gates')} gates" if gate_scaling else f" in {task['dataset']}")
+                print(f"[check-profile] {name}: {SKIP_AFTER_TIMEOUTS} timeouts at {where}; skipping "
+                      + ("larger points" if gate_scaling else "the rest of this series"), flush=True)
             if rec["outcome"] not in ("skipped", "unsupported"):
                 r = rec.get("result", {})
                 el = time.perf_counter() - t_start
@@ -475,7 +521,16 @@ def fmt_s(t: float | None) -> str:
         return f"{t * 1000:.0f} ms"
     if t < 100:
         return f"{t:.1f} s"
-    return f"{t:.0f} s"
+    if t < 1000:
+        return f"{t:.0f} s"
+    if t < 6000:
+        return f"{t / 60:.0f} min"
+    return f"{t / 3600:.1f} h"
+
+
+def fmt_x(x: float) -> str:
+    """A speed-up: two significant digits below 10, whole numbers above."""
+    return f"{x:.2g}x" if x < 10 else f"{x:,.0f}x"
 
 
 def gmean(xs: list[float]) -> float:
@@ -483,41 +538,77 @@ def gmean(xs: list[float]) -> float:
     return math.exp(sum(math.log(x) for x in xs) / len(xs)) if xs else float("nan")
 
 
-def compare(run_dir: Path, qcec_path: Path, out_path: Path | None) -> str:
+QCEC_LABELS = {"default": "QCEC default", "no_zx": "QCEC no-ZX", "simulation": "QCEC simulation checker"}
+# Cell text for a (qubits, gates) point where a system decided none of the pairs.
+SHORT = {"timeout": "timeout", "out_of_memory": "out of memory", "unsupported": "> 32 qubits",
+         "skipped": "skipped", "wrong": "wrong", "wrong_hint": "wrong", "no_verdict": "no verdict",
+         "error": "error", "probable": "\"probably\"", "not run": "not run"}
+
+
+def load_systems(run_dir: Path, qcec_path: Path) -> dict[str, Any]:
+    """Every system's unified outcome and time per pair: the QCEC strategies first, then the
+    qcanopy configurations. "ok" maps each system to the outcomes that count as decided."""
     qc = [json.loads(l) for l in Path(qcec_path).read_text().splitlines() if l.strip()]
     cp = load(run_dir)
+    meta = json.loads((Path(run_dir) / "run.json").read_text())
+    gate_scaling = meta.get("kind") == "gate-scaling"
     systems: dict[str, dict[tuple, tuple[str, float | None]]] = collections.OrderedDict()
-    info: dict[tuple, dict] = {}
-    for strat, label in (("default", "QCEC default"), ("no_zx", "QCEC no-ZX")):
+    ok: dict[str, tuple[str, ...]] = {}
+    strategies = list(dict.fromkeys(r["strategy"] for r in qc))
+    # QCEC's simulation checker never proves equivalence; on the random pairs (where that is
+    # the only QCEC run) its matching "probably" verdicts count as decided, like qcanopy's
+    # random-state verdicts. On the structured pairs only QCEC's exact verdicts count.
+    qcec_ok = ("exact", "probable") if gate_scaling else ("exact",)
+    for strat in strategies:
+        label = QCEC_LABELS.get(strat, f"QCEC {strat}")
         systems[label] = {(r["dataset"], r["case_id"]): unify_qcec(r) for r in qc if r["strategy"] == strat}
-    configs = load_configs(json.loads((Path(run_dir) / "run.json").read_text()))
-    for name, c in configs.items():
+        ok[label] = qcec_ok
+    for name, c in load_configs(meta).items():
         systems[c["label"]] = {(r["dataset"], r["case_id"]): unify_qcanopy(r) for r in cp if r["config"] == name}
+        ok[c["label"]] = DECIDED
+    info: dict[tuple, dict] = {}
     for r in qc + cp:
         info.setdefault((r["dataset"], r["case_id"]), r)
-    names = list(systems)
     pairs = sorted(set().union(*[set(s) for s in systems.values()]),
                    key=lambda k: (info[k]["qubits"], info[k].get("gates") or 0, k))
+    return {"systems": systems, "ok": ok, "info": info, "pairs": pairs, "names": list(systems),
+            "nq": len(strategies), "meta": meta, "gate_scaling": gate_scaling, "qcec_ok": qcec_ok}
+
+
+def compare(run_dir: Path, qcec_path: Path, out_path: Path | None) -> str:
+    S = load_systems(run_dir, qcec_path)
+    systems, ok, info, pairs, names, nq = S["systems"], S["ok"], S["info"], S["pairs"], S["names"], S["nq"]
+    gate_scaling, meta = S["gate_scaling"], S["meta"]
+    label = dict(LABEL, timeout=f"timeout ({meta.get('timeout_s', TIMEOUT_S):.0f} s)")
+    decided = lambda n, k: systems[n].get(k, ("",))[0] in ok[n] and bool(systems[n][k][1])  # noqa: E731
     L: list[str] = []
     w = L.append
 
     # 1. outcomes
     w("## Outcomes\n")
-    w(f"All {len(pairs)} pairs ({len({k[0] for k in pairs})} datasets x 3: one equivalent, two non-equivalent).\n")
+    datasets = {k[0] for k in pairs}
+    if gate_scaling:
+        w(f"All {len(pairs)} pairs: {len(datasets)} random datasets, one per (qubits, gates) point, "
+          f"{len(pairs) // max(1, len(datasets))} pairs each, half of them equivalent.\n")
+    else:
+        w(f"All {len(pairs)} pairs ({len(datasets)} datasets x 3: one equivalent, two non-equivalent).\n")
     w("| outcome | " + " | ".join(names) + " |")
     w("|---|" + "---:|" * len(names))
     for u in UNIFIED:
         cnt = [sum(1 for k in pairs if systems[n].get(k, ("not run",))[0] == u) for n in names]
         if any(cnt):
-            w(f"| {LABEL[u]} | " + " | ".join(str(c) for c in cnt) + " |")
+            w(f"| {label[u]} | " + " | ".join(str(c) for c in cnt) + " |")
     missing = [sum(1 for k in pairs if k not in systems[n]) for n in names]
     if any(missing):
         w("| not run yet | " + " | ".join(str(m) for m in missing) + " |")
-    dec = [sum(1 for k in pairs if systems[n].get(k, ("",))[0] in DECIDED) for n in names]
+    dec = [sum(1 for k in pairs if systems[n].get(k, ("",))[0] in ok[n]) for n in names]
     w("| **decided correctly** | " + " | ".join(f"**{d}**" for d in dec) + " |")
     tot = [sum(t for k in pairs for u, t in [systems[n].get(k, ("", None))] if t) for n in names]
     w("| total time | " + " | ".join(f"{t / 3600:.1f} h" for t in tot) + " |")
     w("")
+    if gate_scaling:
+        w("\"Decided correctly\" counts QCEC's matching \"probably\" verdicts: its simulation checker "
+          "never proves equivalence, so they are its counterpart of qcanopy's 2-random-state verdicts.\n")
 
     # 2. head-to-head runtime on pairs both decided
     w("## Runtime, head to head\n")
@@ -526,11 +617,10 @@ def compare(run_dir: Path, qcec_path: Path, out_path: Path | None) -> str:
       "`qcanopy check` process.\n")
     w("| qcanopy | vs | pairs | qcanopy faster | median speed-up | geometric mean | qcanopy median | QCEC median |")
     w("|---|---|---:|---:|---:|---:|---:|---:|")
-    for a in names[2:]:
-        for b in names[:2]:
-            both = [k for k in pairs if systems[a].get(k, ("",))[0] in DECIDED
-                    and systems[b].get(k, ("",))[0] == "exact"]
-            sp = [systems[b][k][1] / systems[a][k][1] for k in both if systems[a][k][1] and systems[b][k][1]]
+    for a in names[nq:]:
+        for b in names[:nq]:
+            both = [k for k in pairs if decided(a, k) and decided(b, k)]
+            sp = [systems[b][k][1] / systems[a][k][1] for k in both]
             if not sp:
                 continue
             faster = sum(1 for s in sp if s > 1)
@@ -539,7 +629,7 @@ def compare(run_dir: Path, qcec_path: Path, out_path: Path | None) -> str:
               f"{fmt_s(statistics.median(systems[b][k][1] for k in both))} |")
     w("")
     # qcanopy configurations against each other (later configurations vs earlier ones).
-    ours = names[2:]
+    ours = names[nq:]
     if len(ours) > 1:
         w("## qcanopy configurations, head to head\n")
         w("On the pairs both configurations decided correctly. Speed-up = time of the second / time "
@@ -551,8 +641,7 @@ def compare(run_dir: Path, qcec_path: Path, out_path: Path | None) -> str:
         for j in range(1, len(ours)):
             for i in range(j):
                 a, b = ours[j], ours[i]
-                both = [k for k in pairs if systems[a].get(k, ("",))[0] in DECIDED
-                        and systems[b].get(k, ("",))[0] in DECIDED and systems[a][k][1] and systems[b][k][1]]
+                both = [k for k in pairs if decided(a, k) and decided(b, k)]
                 if not both:
                     continue
                 sp = [systems[b][k][1] / systems[a][k][1] for k in both]
@@ -560,12 +649,80 @@ def compare(run_dir: Path, qcec_path: Path, out_path: Path | None) -> str:
                 faster = sum(1 for s in sp if s > 1)
                 w(f"| {a} | {b} | {len(sp)} | {faster} ({100 * faster / len(sp):.0f}%) | "
                   f"{statistics.median(sp):.2f}x | {gmean(sp):.2f}x | {len(big)} | "
-                  f"{gmean(big):.2f}x |" if big else
-                  f"| {a} | {b} | {len(sp)} | {faster} ({100 * faster / len(sp):.0f}%) | "
-                  f"{statistics.median(sp):.2f}x | {gmean(sp):.2f}x | 0 | – |")
+                  + (f"{gmean(big):.2f}x |" if big else "– |"))
         w("")
 
-    # 3. by qubit range
+    if gate_scaling:
+        L.extend(grid_sections(S))
+    else:
+        L.extend(structured_sections(S))
+    text = "\n".join(L)
+    if out_path:
+        Path(out_path).write_text(text, encoding="utf-8")
+    return text
+
+
+def grid_sections(S: dict[str, Any]) -> list[str]:
+    """Gate scaling: a qubits x gates table of median time per system, and of the speed-up."""
+    systems, ok, info, pairs, names, nq = S["systems"], S["ok"], S["info"], S["pairs"], S["names"], S["nq"]
+    qs = sorted({info[k]["qubits"] for k in pairs})
+    gs = sorted({info[k]["gates"] for k in pairs})
+    at = {(q, g): [k for k in pairs if info[k]["qubits"] == q and info[k]["gates"] == g] for q in qs for g in gs}
+    decided = lambda n, k: systems[n].get(k, ("",))[0] in ok[n] and bool(systems[n][k][1])  # noqa: E731
+    L: list[str] = []
+    w = L.append
+    head = "| qubits | " + " | ".join(f"{g:,} gates" for g in gs) + " |"
+    rule = "|---:|" + "---:|" * len(gs)
+
+    w("## Median time per point\n")
+    w("Rows: qubits. Columns: gates per circuit (both circuits of a pair have about that many). "
+      "Each cell is the median time over the pairs the system decided correctly; `(3/4)` means "
+      "it decided only some of the point's pairs. Where it decided none, the cell says what "
+      "happened.\n")
+    for n in names:
+        w(f"### {n}\n")
+        w(head)
+        w(rule)
+        for q in qs:
+            cells = []
+            for g in gs:
+                ks = at[(q, g)]
+                if not ks:
+                    cells.append("")
+                    continue
+                good = [systems[n][k][1] for k in ks if decided(n, k)]
+                if good:
+                    c = fmt_s(statistics.median(good))
+                    cells.append(c if len(good) == len(ks) else f"{c} ({len(good)}/{len(ks)})")
+                else:
+                    top = collections.Counter(systems[n].get(k, ("not run",))[0] for k in ks).most_common(1)[0][0]
+                    cells.append(SHORT.get(top, top))
+            w(f"| {q} | " + " | ".join(cells) + " |")
+        w("")
+
+    w("## Speed-up over QCEC per point\n")
+    w(f"Median of QCEC time / qcanopy time over the point's pairs both decided (> 1: qcanopy "
+      f"faster), against {names[0]}. `–`: no pair both decided.\n")
+    for a in names[nq:]:
+        w(f"### {a}\n")
+        w(head)
+        w(rule)
+        for q in qs:
+            cells = []
+            for g in gs:
+                sp = [systems[names[0]][k][1] / systems[a][k][1] for k in at[(q, g)]
+                      if decided(a, k) and decided(names[0], k)]
+                cells.append(fmt_x(statistics.median(sp)) if sp else "–")
+            w(f"| {q} | " + " | ".join(cells) + " |")
+        w("")
+    return L
+
+
+def structured_sections(S: dict[str, Any]) -> list[str]:
+    """Structured pairs: median time by qubit range, and the largest pair decided per series."""
+    systems, ok, info, pairs, names = S["systems"], S["ok"], S["info"], S["pairs"], S["names"]
+    L: list[str] = []
+    w = L.append
     w("## Median time by size\n")
     w("Median seconds per pair over the pairs each configuration decided correctly (count in brackets).\n")
     buckets = [(1, 8), (9, 12), (13, 16), (17, 20), (21, 24), (25, 28), (29, 32), (33, 1 << 30)]
@@ -577,13 +734,12 @@ def compare(run_dir: Path, qcec_path: Path, out_path: Path | None) -> str:
             continue
         cells = []
         for n in names:
-            ts = [systems[n][k][1] for k in ks if systems[n].get(k, ("",))[0] in DECIDED and systems[n][k][1]]
-            cells.append(f"{fmt_s(statistics.median(ts))} ({len(ts)})" if ts else f"– (0)")
+            ts = [systems[n][k][1] for k in ks if systems[n].get(k, ("",))[0] in ok[n] and systems[n][k][1]]
+            cells.append(f"{fmt_s(statistics.median(ts))} ({len(ts)})" if ts else "– (0)")
         rng = f"{lo}–{hi}" if hi < 1 << 30 else f"{lo}+"
         w(f"| {rng} ({len(ks)} pairs) | " + " | ".join(cells) + " |")
     w("")
 
-    # 4. frontier per series: largest equivalent pair decided
     w("## Largest equivalent pair decided, per series\n")
     w("Qubits (and time) of the largest compiled, equivalent pair each configuration decided "
       "correctly. `*`: qcanopy's verdict came from 2 random states, not a proof.\n")
@@ -598,47 +754,42 @@ def compare(run_dir: Path, qcec_path: Path, out_path: Path | None) -> str:
         ks = sorted(series[s], key=lambda k: info[k]["qubits"])
         cells = []
         for n in names:
-            ok = [k for k in ks if systems[n].get(k, ("",))[0] in DECIDED]
-            if not ok:
+            good = [k for k in ks if systems[n].get(k, ("",))[0] in ok[n]]
+            if not good:
                 cells.append("–")
                 continue
-            k = ok[-1]
+            k = good[-1]
             star = "*" if systems[n][k][0] == "random" else ""
             cells.append(f"{info[k]['qubits']}{star} ({fmt_s(systems[n][k][1])})")
         sizes = f"{info[ks[0]]['qubits']}–{info[ks[-1]]['qubits']}"
         w(f"| {s[0]} | {s[1]} | {s[2]} | {sizes} | " + " | ".join(cells) + " |")
     w("")
-    text = "\n".join(L)
-    if out_path:
-        Path(out_path).write_text(text, encoding="utf-8")
-    return text
+    return L
 
 
 def plot(run_dir: Path, qcec_path: Path, out_dir: Path) -> list[Path]:
-    """Scatter of per-pair time, QCEC default vs each qcanopy configuration (needs matplotlib)."""
+    """Scatter of per-pair time, the first QCEC strategy vs each qcanopy configuration; for gate
+    scaling also time against gate count per qubit count (needs matplotlib)."""
     try:
         import matplotlib
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
     except ImportError:
         return []
-    qc = {(r["dataset"], r["case_id"]): unify_qcec(r) for r in
-          (json.loads(l) for l in Path(qcec_path).read_text().splitlines() if l.strip()) if r["strategy"] == "default"}
-    cp = load(run_dir)
+    S = load_systems(run_dir, qcec_path)
+    systems, ok, info, names, nq = S["systems"], S["ok"], S["info"], S["names"], S["nq"]
+    ref = names[0]
+    configs = load_configs(S["meta"])
     paths = []
-    configs = load_configs(json.loads((Path(run_dir) / "run.json").read_text()))
-    for name, label in ((n, c["label"]) for n, c in configs.items()):
+    for name, c in configs.items():
+        label = c["label"]
         xs, ys, cs = [], [], []
-        for r in cp:
-            if r["config"] != name:
-                continue
-            k = (r["dataset"], r["case_id"])
-            u, t = unify_qcanopy(r)
-            qu, qt = qc.get(k, ("", None))
-            if u in DECIDED and qu == "exact" and t and qt:
+        for k, (u, t) in systems[label].items():
+            qu, qt = systems[ref].get(k, ("", None))
+            if u in ok[label] and qu in ok[ref] and t and qt:
                 xs.append(qt)
                 ys.append(t)
-                cs.append(r["qubits"])
+                cs.append(info[k]["qubits"])
         if not xs:
             continue
         fig, ax = plt.subplots(figsize=(6.4, 5.6))
@@ -646,9 +797,9 @@ def plot(run_dir: Path, qcec_path: Path, out_dir: Path) -> list[Path]:
         lo, hi = min(xs + ys) / 1.5, max(xs + ys) * 1.5
         ax.plot([lo, hi], [lo, hi], color="#888", lw=1, ls="--")
         ax.set(xscale="log", yscale="log", xlim=(lo, hi), ylim=(lo, hi),
-               xlabel="QCEC default: seconds per pair (load + verify)",
+               xlabel=f"{ref}: seconds per pair (load + verify)",
                ylabel=f"{label}: seconds per pair (whole process)",
-               title=f"{label} vs QCEC default, pairs both decided ({len(xs)})")
+               title=f"{label} vs {ref}, pairs both decided ({len(xs)})")
         ax.text(0.03, 0.97, "below the line: qcanopy faster", transform=ax.transAxes, va="top", fontsize=9, color="#555")
         ax.grid(True, which="major", color="#eee")
         fig.colorbar(sc, ax=ax, label="qubits")
@@ -657,7 +808,75 @@ def plot(run_dir: Path, qcec_path: Path, out_dir: Path) -> list[Path]:
         fig.savefig(p, dpi=120)
         plt.close(fig)
         paths.append(p)
+    if S["gate_scaling"]:
+        paths.append(plot_gate_scaling(S, out_dir, plt))
     return paths
+
+
+def plot_gate_scaling(S: dict[str, Any], out_dir: Path, plt: Any) -> Path:
+    """Small multiples, one panel per system, shared log axes: median time per pair against
+    gates per circuit, one line per qubit count (one hue, light = few qubits, dark = many).
+    A line stops where the system decided none of the point's pairs."""
+    from matplotlib import colormaps
+    systems, ok, info, pairs, names = S["systems"], S["ok"], S["info"], S["pairs"], S["names"]
+    qs = sorted({info[k]["qubits"] for k in pairs})
+    gs = sorted({info[k]["gates"] for k in pairs})
+    ramp = colormaps["Blues"]
+    color = {q: ramp(0.35 + 0.65 * i / max(1, len(qs) - 1)) for i, q in enumerate(qs)}
+    cols = 2 if len(names) > 2 else len(names)
+    rows = -(-len(names) // cols)
+    fig, axes = plt.subplots(rows, cols, figsize=(5.2 * cols, 4.2 * rows), sharex=True, sharey=True, squeeze=False)
+    for ax in axes.flat[len(names):]:
+        ax.set_visible(False)
+    import math
+    for ax, n in zip(axes.flat, names):
+        ends: dict[int, list[tuple[float, int]]] = collections.defaultdict(list)   # last x -> (log y, q)
+        for q in qs:
+            xs, ys = [], []
+            for g in gs:
+                ts = [systems[n][k][1] for k in pairs if info[k]["qubits"] == q and info[k]["gates"] == g
+                      and systems[n].get(k, ("",))[0] in ok[n] and systems[n][k][1]]
+                if ts:
+                    xs.append(g)
+                    ys.append(statistics.median(ts))
+            if not xs:
+                continue
+            ax.plot(xs, ys, color=color[q], lw=2, marker="o", ms=5, mec="white", mew=1, label=f"{q}")
+            ends[xs[-1]].append((math.log10(ys[-1]), q))
+        # Direct labels at each line's end, spread apart where lines end close together.
+        for x, labels in ends.items():
+            labels.sort()
+            placed: list[float] = []
+            for ly, q in labels:
+                ly = max(ly, placed[-1] + 0.3) if placed else ly
+                placed.append(ly)
+                ax.annotate(f"{q}q", (x, 10 ** ly), xytext=(5, 0), textcoords="offset points",
+                            va="center", fontsize=8, color="#444")
+        ax.set(xscale="log", yscale="log", title=n)
+        ax.title.set_fontsize(10)
+        ax.grid(True, which="major", color="#eee", lw=0.8)
+        ax.tick_params(colors="#555", labelsize=8)
+        for s in ("top", "right"):
+            ax.spines[s].set_visible(False)
+    for ax in axes[-1]:
+        ax.set_xlabel("gates per circuit", color="#333")
+    for ax in axes[:, 0]:
+        ax.set_ylabel("median seconds per pair", color="#333")
+    handles, labels = axes.flat[0].get_legend_handles_labels()
+    for ax in axes.flat[1:len(names)]:   # qubit counts the first panel lacks
+        for h, l in zip(*ax.get_legend_handles_labels()):
+            if l not in labels:
+                handles.append(h)
+                labels.append(l)
+    order = sorted(range(len(labels)), key=lambda i: int(labels[i]))
+    fig.legend([handles[i] for i in order], [labels[i] for i in order], title="qubits", loc="center right",
+               frameon=False, fontsize=8, title_fontsize=9)
+    fig.suptitle("Median time per pair against gate count, one line per qubit count", fontsize=11)
+    fig.tight_layout(rect=(0, 0, 0.93, 0.96))
+    p = out_dir / "time_vs_gates.png"
+    fig.savefig(p, dpi=130)
+    plt.close(fig)
+    return p
 
 
 # --------------------------------------------------------------------------- main
@@ -672,6 +891,8 @@ def main() -> None:
     r.add_argument("--max-qubits", type=int, help="only datasets with at most this many qubits (smoke test)")
     r.add_argument("--configs", choices=sorted(CONFIG_SETS), default="omp", help="configuration set (default omp)")
     r.add_argument("--profile", help="calibration profile to use (default: run qcanopy calibrate first)")
+    r.add_argument("--timeout", type=float, default=TIMEOUT_S,
+                   help=f"seconds per check (default {TIMEOUT_S:.0f}; a resumed run keeps its own)")
     s = sub.add_parser("summary")
     s.add_argument("run_dir")
     c = sub.add_parser("compare")

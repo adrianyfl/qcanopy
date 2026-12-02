@@ -1,0 +1,69 @@
+{
+  "started": "2026-12-01T22:02:21",
+  "datasets": "/work/generated/qcec-profile/20261114-033901-gate-scaling-nolimit/datasets",
+  "kind": "gate-scaling",
+  "qcanopy": "/work/build-profiling/src/cli/qcanopy",
+  "config_set": "omp",
+  "configs": {
+    "cpu-1t": {
+      "args": [
+        "--device",
+        "cpu",
+        "--threads",
+        "1",
+        "--profile",
+        "/work/generated/check-profile/20261201-220221-gate-scaling/calibration.json"
+      ],
+      "label": "qcanopy CPU 1 thread"
+    },
+    "cpu-omp": {
+      "args": [
+        "--device",
+        "cpu",
+        "--profile",
+        "/work/generated/check-profile/20261201-220221-gate-scaling/calibration.json"
+      ],
+      "label": "qcanopy CPU OpenMP"
+    },
+    "gpu": {
+      "args": [
+        "--profile",
+        "/work/generated/check-profile/20261201-220221-gate-scaling/calibration.json"
+      ],
+      "label": "qcanopy CPU+GPU"
+    }
+  },
+  "profile": "/work/generated/check-profile/20261201-220221-gate-scaling/calibration.json",
+  "timeout_s": 3600.0,
+  "skip_after_timeouts": 2,
+  "cpu_memory_limit_gb": 11.0,
+  "host": {
+    "platform": "Linux-6.18.33.2-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+    "cpu": "AMD Ryzen 7 9700X 8-Core Processor",
+    "cpus": 16,
+    "memory": "14.0 GiB (container limit)",
+    "gpu": "NVIDIA GeForce RTX 4070, 12282 MiB, 610.88",
+    "python": "3.12.3"
+  },
+  "git": {
+    "commit": "09d5811beb675134a90962419ed6f5af26f4a6db",
+    "branch": "profile/qcanopy",
+    "changed_files": [
+      "include/qcanopy/dag.hpp",
+      "include/qcanopy/ir.hpp",
+      "profiling/check/check_profile.py",
+      "profiling/check/results/20261201-160330-structured/compare.md",
+      "src/ir/dag.cpp",
+      "src/ir/ir.cpp",
+      "src/rewrite/algorithm.md",
+      "src/rewrite/peel.cpp"
+    ]
+  },
+  "overhead_s": {
+    "cpu-1t": 0.01833227999999565,
+    "cpu-omp": 0.018335948000000712,
+    "gpu": 0.019452833000002556
+  },
+  "overhead_case": "q4_g100_mixed_1ccce981/cases/case-000000.a.qasm",
+  "finished": "2026-12-01T22:42:23"
+}

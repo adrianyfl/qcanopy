@@ -1,14 +1,20 @@
 # `qcanopy check` on benchmark pairs
 
 [`check_profile.py`](check_profile.py) runs `qcanopy check` over prebuilt, labeled pairs and
-compares the results with an MQT QCEC run on the same pairs. The pairs come from
-`profiling/benchmarks/build_pairs.py` on branch `profile/mqt-qcec`; any folder of datasets
-with `manifest.jsonl` files works.
+compares the results with an MQT QCEC run on the same pairs. It works with two kinds of
+dataset folder from branch `profile/mqt-qcec`, and tells them apart by their manifests:
+
+| kind | pairs | QCEC run to compare with |
+|---|---|---|
+| structured | `profiling/benchmarks/build_pairs.py`: MQT Bench and Feynman circuits, 3 pairs per dataset | `20261126-164522-structured` (QCEC default and no-ZX) |
+| gate-scaling | random pairs from `qcanopy_generate`, one dataset per (qubits, gates) point | `20261114-033901-gate-scaling-nolimit` or `20261114-032142-gate-scaling` (simulation checker) |
 
 It keeps the QCEC profiler's rules so the runs are comparable:
 - datasets in order of (qubits, gates, name), every configuration on each pair in turn;
-- 300 s per check;
-- a series stops after 2 timeouts at one size or after running out of memory;
+- 300 s per check (`--timeout`);
+- structured: a series stops after 2 timeouts at one size or after running out of memory;
+- gate-scaling: 2 timeouts at a (qubits, gates) point skip every point with at least as many
+  qubits and gates;
 - an 11 GB memory cap per check on the CPU.
 
 qcanopy checks memory before doing any work and fails in milliseconds; those checks are
@@ -37,11 +43,13 @@ MSYS_NO_PATHCONV=1 docker run -d --name qcanopy-check --gpus all --memory 14g \
 docker logs -f qcanopy-check
 ```
 
-- **Output:** `generated/check-profile/<date>-structured/`, containing `run.json`,
+- **Output:** `generated/check-profile/<date>-<kind>/`, containing `run.json`,
   `results.jsonl` and, with `omp`, the calibration.
 - **Interrupted run:** continue it with `run --resume <run dir>`; the check in progress is
   lost.
 - **Smoke test:** `--max-qubits 8` runs the small datasets only, in about a minute.
+- **Same settings as another run:** `--profile <its calibration.json>` skips calibration and
+  reuses that profile.
 
 ## Compare
 
@@ -50,8 +58,12 @@ python3 profiling/check/check_profile.py compare <run dir> generated/qcec-profil
 ```
 
 This writes `compare.md` to the run folder: outcomes, head-to-head runtime against QCEC and
-between the qcanopy configurations, median time by size, and the largest pair decided per
-series. It also writes a scatter plot per configuration if matplotlib is installed. `summary <run dir>` prints the outcome counts.
+between the qcanopy configurations, then by kind:
+- structured: median time by size, and the largest pair decided per series;
+- gate-scaling: qubits × gates tables of median time per system and of the speed-up over QCEC.
+
+If matplotlib is installed, it also writes a scatter plot per configuration and, for
+gate-scaling, `time_vs_gates.png` (time against gate count, one line per qubit count). `summary <run dir>` prints the outcome counts.
 
 ## Results
 
@@ -59,3 +71,4 @@ series. It also writes a scatter plot per configuration if matplotlib is install
 |---|---|
 | [`20261129-164818-structured`](results/20261129-164818-structured/README.md) | 1,134 MQT Bench / Feynman pairs, `cpu` and `default`, vs QCEC default and no-ZX. No wrong verdicts. Up to 28 qubits qcanopy decides 662/666 pairs (QCEC 641); it can't go beyond 28. About 40× faster than QCEC where QCEC takes ≥ 1 s; slower where QCEC's decision diagrams stay small. Each GPU run costs about 0.2 s of CUDA start-up, and the rewriter can take minutes on circuits with 10⁵ gates |
 | [`20261201-160330-structured`](results/20261201-160330-structured/README.md) | The same pairs after the planner fixes, OpenMP and calibration: `cpu-1t`, `cpu-omp` and `gpu`. No wrong verdicts. Up to 28 qubits CPU+GPU decides 662/666 (QCEC 641). On checks ≥ 1 s OpenMP is 3.8× and CPU+GPU 7.3× faster than 1 thread; against QCEC, OpenMP is faster on all 42 pairs QCEC finds hard (128× median). Total 0.6 h (CPU+GPU) vs 5.3 h for QCEC default. The GPU is still probed for nothing at 10–12 qubits |
+| [`20261201-220221-gate-scaling`](results/20261201-220221-gate-scaling/README.md) | 160 random pairs (4–32 qubits × 100–10,000 gates) from QCEC's no-timeout gate-scaling run, `cpu-1t`, `cpu-omp` and `gpu` vs QCEC's simulation checker. No wrong verdicts (QCEC 2). QCEC is limited by gate count (1,000× slower from 100 to 1,000 gates at 16 qubits; out of memory at 24+ qubits from 1,000 gates); qcanopy by qubits (time near-linear in gates; memory limit at 28 qubits on the CPU, 32 on the GPU). From 12 qubits and 1,000 gates up, qcanopy is 14–15,000× faster; at 100 gates and 24–32 qubits QCEC wins. Total 0.1–0.3 h vs 31 h |
