@@ -18,9 +18,11 @@ Stage: build
 
 %post
     set -eu
+    # Build nodes run this without real root: apt's sandbox user can't write the build's /tmp.
+    export TMPDIR=/var/tmp
     export DEBIAN_FRONTEND=noninteractive
-    apt-get update
-    apt-get install -y --no-install-recommends cmake g++ make python3 ca-certificates
+    apt-get -o APT::Sandbox::User=root update
+    apt-get -o APT::Sandbox::User=root install -y --no-install-recommends cmake g++ make python3 ca-certificates
     mkdir -p /opt/qcanopy
     tar xzf /opt/qcanopy-src.tar.gz -C /opt/qcanopy   # not /tmp: the build mounts its own /tmp
     rm /opt/qcanopy-src.tar.gz
@@ -40,9 +42,11 @@ Stage: final
 
 %post
     set -eu
+    # Build nodes run this without real root: apt's sandbox user can't write the build's /tmp.
+    export TMPDIR=/var/tmp
     export DEBIAN_FRONTEND=noninteractive
-    apt-get update
-    apt-get install -y --no-install-recommends python3 python3-venv libgomp1 ca-certificates
+    apt-get -o APT::Sandbox::User=root update
+    apt-get -o APT::Sandbox::User=root install -y --no-install-recommends python3 python3-venv libgomp1 ca-certificates
     rm -rf /var/lib/apt/lists/*
     # The pair rewriter is standard-library Python and runs on /usr/bin/python3 (fixed at
     # build time). QCEC (pinned, as in every QCEC run) and the plotting for `compare` go in a venv.

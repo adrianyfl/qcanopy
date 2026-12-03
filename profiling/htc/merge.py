@@ -41,14 +41,15 @@ def read_jobs(results):
             try:
                 with tarfile.open(str(p)) as tf:
                     for m in tf.getmembers():
-                        if m.isfile() and Path(m.name).name in ("job.json", "qcec.jsonl", "qcanopy.jsonl"):
+                        if m.isfile() and Path(m.name).name in ("job.json", "qcec.jsonl", "qcanopy.jsonl",
+                                                                "calibration.json"):
                             files[Path(m.name).name] = tf.extractfile(m).read().decode()
             except (tarfile.TarError, EOFError) as e:
                 print("warning: {}: {}".format(p.name, e), file=sys.stderr)
                 continue
         elif p.is_dir() and (p / "job.json").exists():
             name = p.name
-            for f in ("job.json", "qcec.jsonl", "qcanopy.jsonl"):
+            for f in ("job.json", "qcec.jsonl", "qcanopy.jsonl", "calibration.json"):
                 if (p / f).exists():
                     files[f] = (p / f).read_text(encoding="utf-8")
         else:
@@ -56,8 +57,12 @@ def read_jobs(results):
         if "job.json" not in files:
             continue
         lines = lambda t: [json.loads(l) for l in (t or "").splitlines() if l.strip()]  # noqa: E731
+        try:
+            calibration = json.loads(files.get("calibration.json") or "{}")
+        except ValueError:
+            calibration = {}
         jobs[name] = {"job": json.loads(files["job.json"]), "qcec": lines(files.get("qcec.jsonl")),
-                      "qcanopy": lines(files.get("qcanopy.jsonl"))}
+                      "qcanopy": lines(files.get("qcanopy.jsonl")), "calibration": calibration}
     return jobs
 
 
@@ -136,7 +141,9 @@ def main():
     commits = collections.Counter()
     for name, j in jobs.items():
         m, h = j["job"].get("machine_ad", {}), j["job"].get("host", {})
-        dev = (h.get("gpu") or "").split(",")[0] if j["job"]["part"] == "gpu" else ""
+        dev = ""
+        if j["job"]["part"] == "gpu":   # nvidia-smi isn't always in the container; calibrate names the device
+            dev = ((h.get("gpu") or "").split(",")[0] if "NVML" not in (h.get("gpu") or "") else "")                 or j["calibration"].get("machine", {}).get("gpu") or m.get("GPUs_DeviceName", "")
         hosts[(j["job"]["part"], m.get("CpuModel") or h.get("cpu"), dev)] += 1
         commits[j["job"].get("commit")] += 1
     lines = ["# HTC jobs: hardware", "", "| part | CPU | GPU | jobs |", "|---|---|---|---:|"]
