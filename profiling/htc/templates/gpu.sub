@@ -1,0 +1,29 @@
+# qcanopy's CPU+GPU configuration, one shard per job (made by profiling/htc/prepare.py).
+# Capability 8.9 is exactly the L40 and L40S (45 GB each, the same memory bandwidth).
+universe        = container
+container_image = file://@SIF@
+executable      = run_job.sh
+arguments       = $(kind) $(part) $(shard) $(repeat) $(name) @MEMORY_GB@ $(maxq)
+
+should_transfer_files   = YES
+when_to_transfer_output = ON_EXIT
+transfer_input_files    = datasets-$(kind).tar.gz
+transfer_output_files   = $(name).tar.gz
+transfer_output_remaps  = "$(name).tar.gz = results/$(name).tar.gz"
+
+output = logs/$(name).out
+error  = logs/$(name).err
+log    = logs/@LOG@.log
+
+request_cpus   = @CPUS@
+request_memory = @REQUEST_MEMORY@
+request_disk   = 12GB
+request_gpus   = 1
+gpus_minimum_capability = 8.9
+gpus_maximum_capability = 8.9
++WantGPULab    = true
++GPUJobLength  = "short"
+environment    = "OMP_NUM_THREADS=@CPUS@"
+requirements   = (Target.HasCHTCStaging == true)
+
+queue kind, part, shard, repeat, name, maxq from @JOBS@

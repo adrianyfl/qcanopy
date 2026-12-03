@@ -1,0 +1,24 @@
+# QCEC and qcanopy's CPU configurations, one shard per job (made by profiling/htc/prepare.py).
+# Every job runs on the same CPU model, so a pair's QCEC and qcanopy times come from one machine.
+universe        = container
+container_image = file://@SIF@
+executable      = run_job.sh
+arguments       = $(kind) $(part) $(shard) $(repeat) $(name) @MEMORY_GB@ $(maxq)
+
+should_transfer_files   = YES
+when_to_transfer_output = ON_EXIT
+transfer_input_files    = datasets-$(kind).tar.gz
+transfer_output_files   = $(name).tar.gz
+transfer_output_remaps  = "$(name).tar.gz = results/$(name).tar.gz"
+
+output = logs/$(name).out
+error  = logs/$(name).err
+log    = logs/@LOG@.log
+
+request_cpus   = @CPUS@
+request_memory = @REQUEST_MEMORY@
+request_disk   = 12GB
+environment    = "OMP_NUM_THREADS=@CPUS@"
+requirements   = (Target.HasCHTCStaging == true) && (Target.CpuModel == "@CPU_MODEL@")
+
+queue kind, part, shard, repeat, name, maxq from @JOBS@

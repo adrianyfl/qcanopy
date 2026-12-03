@@ -1,0 +1,66 @@
+# Apptainer image for the qcanopy vs MQT QCEC runs on CHTC (profiling/htc/README.md).
+#
+#   apptainer build qcanopy.sif qcanopy.def      (in the directory holding qcanopy-src.tar.gz)
+#
+# qcanopy-src.tar.gz is `git archive` of one commit plus a COMMIT file (prepare.py makes it),
+# so the image always records the exact source it was built from.
+#
+# CUDA 12.6: CHTC's GPU drivers support CUDA 12.4 to 13.1, and a 12.x build runs on any 12.x
+# or newer driver. The kernels are compiled for compute capability 7.5-9.0 (the L40/L40S the
+# GPU jobs use are 8.9).
+
+Bootstrap: docker
+From: nvidia/cuda:12.6.3-devel-ubuntu24.04
+Stage: build
+
+%files
+    qcanopy-src.tar.gz /opt/qcanopy-src.tar.gz
+
+%post
+    set -eu
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y --no-install-recommends cmake g++ make python3 ca-certificates
+    mkdir -p /opt/qcanopy
+    tar xzf /opt/qcanopy-src.tar.gz -C /opt/qcanopy   # not /tmp: the build mounts its own /tmp
+    rm /opt/qcanopy-src.tar.gz
+    cmake -S /opt/qcanopy -B /opt/qcanopy/build -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_CUDA_ARCHITECTURES="75;80;86;89;90" -DQCANOPY_BUILD_TESTS=ON
+    cmake --build /opt/qcanopy/build -j 8
+    # No GPU on the build node: the CPU paths are tested here, the GPU in the smoke jobs.
+    (cd /opt/qcanopy/build && ctest --output-on-failure -j 8)
+    find /opt/qcanopy/build \( -name '*.o' -o -name '*.a' \) -delete
+
+Bootstrap: docker
+From: nvidia/cuda:12.6.3-base-ubuntu24.04
+Stage: final
+
+%files from build
+    /opt/qcanopy /opt/qcanopy
+
+%post
+    set -eu
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y --no-install-recommends python3 python3-venv libgomp1 ca-certificates
+    rm -rf /var/lib/apt/lists/*
+    # The pair rewriter is standard-library Python and runs on /usr/bin/python3 (fixed at
+    # build time). QCEC (pinned, as in every QCEC run) and the plotting for `compare` go in a venv.
+    python3 -m venv /opt/venv
+    /opt/venv/bin/pip install --no-cache-dir -r /opt/qcanopy/profiling/qcec/requirements.txt matplotlib
+    /opt/venv/bin/python -c "import mqt.qcec; print('mqt.qcec', mqt.qcec.__version__)"
+    /opt/qcanopy/build/src/cli/qcanopy --version || true
+
+%environment
+    export PATH=/opt/qcanopy/build/src/cli:/opt/venv/bin:$PATH
+    export LC_ALL=C.UTF-8
+
+%runscript
+    exec /opt/qcanopy/build/src/cli/qcanopy "$@"
+
+%labels
+    Description qcanopy check and MQT QCEC 3.12.0 for the HTC comparison runs
+
+%help
+    qcanopy (built from the commit in /opt/qcanopy/COMMIT) and mqt.qcec in /opt/venv.
+    Jobs run /opt/qcanopy/profiling/htc/run_job.sh; see profiling/htc/README.md.

@@ -1,0 +1,13 @@
+# Interactive Apptainer build job, as in CHTC's guide (made by profiling/htc/prepare.py):
+#   condor_submit -i build.sub
+#   apptainer build qcanopy.sif qcanopy.def
+#   mv qcanopy.sif @SIF@
+universe             = vanilla
+log                  = logs/build.log
+transfer_input_files = qcanopy.def, qcanopy-src.tar.gz
++IsBuildJob          = true
+requirements         = (Target.HasCHTCStaging == true)
+request_cpus         = 8
+request_memory       = 16GB
+request_disk         = 40GB
+queue
