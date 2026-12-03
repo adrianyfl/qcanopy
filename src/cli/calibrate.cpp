@@ -68,6 +68,10 @@ namespace qcanopy::cli {
             "sim load it from there unless given --profile FILE or --no-profile, and ignore it (with a\n"
             "warning) on a machine with another CPU. Run calibrate again after changing hardware,\n"
             "drivers or qcanopy builds. Close other heavy programs first: the timings are wall time.\n"
+            "Only the CPU threads this process may use are timed: OMP_NUM_THREADS if set (HTCondor and\n"
+            "other batch systems set it to the cores requested), else the CPUs it may run on, capped\n"
+            "by a container's CPU quota. In a batch job, calibrate inside the job, with the same\n"
+            "request, so the profile matches the CPUs the checks will get.\n"
             "\n"
             "Not calibrated, because they are the same everywhere: the tolerance and number of input\n"
             "states (statistics), and how much time a proof is worth (check's policy).\n";
@@ -165,7 +169,10 @@ namespace qcanopy::cli {
                 machine_ = this_machine(false);
                 limit_qubits();
                 std::cout << "qcanopy calibrate" << (s_.quick ? " --quick" : "") << ": " << machine_.cpu << ", "
-                          << machine_.logical_cpus << " hardware threads, states up to " << max_q_ << " qubits\n";
+                          << machine_.logical_cpus << " hardware threads";
+                if (machine_.available_threads < machine_.logical_cpus)
+                    std::cout << " (" << machine_.available_threads << " available to this process)";
+                std::cout << ", states up to " << max_q_ << " qubits\n";
 
                 measure_gpu_fixed();   // first: only the first CUDA calls pay the probe and start-up
                 measure_cpu();
@@ -264,12 +271,15 @@ namespace qcanopy::cli {
             }
 
             void measure_threads() {
-                const int logical = std::max(1, machine_.logical_cpus);
-                const int cores = std::max(1, machine_.default_threads);
+                // Only the threads this process may use (OMP_NUM_THREADS, the affinity mask, a
+                // cgroup CPU quota): in a batch slot or container, timing every hardware thread
+                // would oversubscribe the CPUs granted and calibrate for a machine it can't use.
+                const int logical = std::max(1, machine_.available_threads);
+                const int cores = std::clamp(machine_.default_threads, 1, logical);
                 if (!Simulator::built_with_openmp() || logical < 2 || max_q_ < 14) {
                     std::cout << "CPU threads: "
                               << (!Simulator::built_with_openmp() ? "this build has no OpenMP" :
-                                  logical < 2 ? "one hardware thread" : "states too small to time")
+                                  logical < 2 ? "one thread available" : "states too small to time")
                               << "; single-threaded\n";
                     m_.threads = 1;
                     return;

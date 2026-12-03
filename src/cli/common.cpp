@@ -137,7 +137,7 @@ namespace qcanopy::cli {
         if (threads_opt > 0) return Simulator::resolve_threads(threads_opt);
         const char* env = std::getenv("OMP_NUM_THREADS");
         if ((env && *env) || m.threads <= 0) return Simulator::resolve_threads(0);
-        return Simulator::resolve_threads(m.threads);
+        return Simulator::resolve_threads(std::min(m.threads, Simulator::max_threads()));
     }
 
     std::uint64_t state_bytes(int qubits) { return std::uint64_t{16} << qubits; }

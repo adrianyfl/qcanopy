@@ -142,6 +142,7 @@ namespace qcanopy::cli {
         m.cpu = cpu_name();
         m.logical_cpus = static_cast<int>(std::thread::hardware_concurrency());
         m.default_threads = Simulator::default_threads();
+        m.available_threads = Simulator::max_threads();
         m.l3_bytes = l3_bytes();
         m.openmp = Simulator::built_with_openmp();
         m.cuda = Simulator::built_with_cuda();
@@ -158,7 +159,8 @@ namespace qcanopy::cli {
             << ",\n  \"created\": " << json::quote(p.created.empty() ? utc_now() : p.created)
             << ",\n  \"quick\": " << (p.quick ? "true" : "false")
             << ",\n  \"machine\": {\"cpu\": " << json::quote(h.cpu) << ", \"logical_cpus\": " << h.logical_cpus
-            << ", \"default_threads\": " << h.default_threads << ", \"l3_bytes\": " << h.l3_bytes
+            << ", \"default_threads\": " << h.default_threads << ", \"available_threads\": " << h.available_threads
+            << ", \"l3_bytes\": " << h.l3_bytes
             << ", \"openmp\": " << (h.openmp ? "true" : "false") << ", \"cuda\": " << (h.cuda ? "true" : "false")
             << ", \"gpu\": " << json::quote(h.gpu) << "}"
             << ",\n  \"model\": {"
@@ -198,6 +200,8 @@ namespace qcanopy::cli {
             p.machine.cpu = h.field("cpu").str();
             p.machine.logical_cpus = h.field("logical_cpus").integer(1 << 20);
             if (h.object.count("default_threads")) p.machine.default_threads = h.field("default_threads").integer(1 << 20);
+            if (h.object.count("available_threads"))
+                p.machine.available_threads = h.field("available_threads").integer(1 << 20);
             if (h.object.count("l3_bytes")) p.machine.l3_bytes = static_cast<std::uint64_t>(h.field("l3_bytes").real());
             if (h.object.count("openmp")) p.machine.openmp = h.field("openmp").number != 0;
             if (h.object.count("cuda")) p.machine.cuda = h.field("cuda").number != 0;
