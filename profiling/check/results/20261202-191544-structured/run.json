@@ -1,0 +1,67 @@
+{
+  "started": "2026-12-02T19:16:32",
+  "datasets": "/work/generated/qcec-profile/20261126-164522-structured/datasets",
+  "kind": "structured",
+  "qcanopy": "/work/build-profiling/src/cli/qcanopy",
+  "config_set": "omp",
+  "configs": {
+    "cpu-1t": {
+      "args": [
+        "--device",
+        "cpu",
+        "--threads",
+        "1",
+        "--profile",
+        "/work/generated/check-profile/20261202-191544-structured/calibration.json"
+      ],
+      "label": "qcanopy CPU 1 thread"
+    },
+    "cpu-omp": {
+      "args": [
+        "--device",
+        "cpu",
+        "--profile",
+        "/work/generated/check-profile/20261202-191544-structured/calibration.json"
+      ],
+      "label": "qcanopy CPU OpenMP"
+    },
+    "gpu": {
+      "args": [
+        "--profile",
+        "/work/generated/check-profile/20261202-191544-structured/calibration.json"
+      ],
+      "label": "qcanopy CPU+GPU"
+    }
+  },
+  "profile": "/work/generated/check-profile/20261202-191544-structured/calibration.json",
+  "timeout_s": 300.0,
+  "skip_after_timeouts": 2,
+  "cpu_memory_limit_gb": 11.0,
+  "host": {
+    "platform": "Linux-6.18.33.2-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+    "cpu": "AMD Ryzen 7 9700X 8-Core Processor",
+    "cpus": 16,
+    "memory": "14.0 GiB (container limit)",
+    "gpu": "NVIDIA GeForce RTX 4070, 12282 MiB, 610.88",
+    "python": "3.12.3"
+  },
+  "git": {
+    "commit": "efadf7205d4f944fbbd308da6fabc27cd50d3c37",
+    "branch": "profile/qcanopy",
+    "changed_files": [
+      "include/qcanopy/dag.hpp",
+      "include/qcanopy/ir.hpp",
+      "src/ir/dag.cpp",
+      "src/ir/ir.cpp",
+      "src/rewrite/algorithm.md",
+      "src/rewrite/peel.cpp"
+    ]
+  },
+  "overhead_s": {
+    "cpu-1t": 0.018087151000003132,
+    "cpu-omp": 0.017248745000017607,
+    "gpu": 0.01731389099998637
+  },
+  "overhead_case": "mqtbench_bv_n4_mapped/cases/a.qasm",
+  "finished": "2026-12-02T22:14:46"
+}
