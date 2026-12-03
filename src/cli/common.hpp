@@ -110,7 +110,9 @@ namespace qcanopy::cli {
                     std::size_t runs, int threads = 1);
 
     // CPU threads to use, resolved (>= 1): --threads N if given (threads_opt > 0), else
-    // OMP_NUM_THREADS if set, else the profile's count (m.threads), else one per physical core.
+    // OMP_NUM_THREADS if set, else the profile's count (m.threads) but no more than this process
+    // may use (Simulator::max_threads(): a profile made with more CPUs, e.g. in another batch
+    // slot or container, must not oversubscribe this one), else one per physical core.
     int choose_threads(int threads_opt, const CostModel& m);
 
     // ---- Memory ----

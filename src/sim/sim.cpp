@@ -3,6 +3,8 @@
 #include "cuda_sim.hpp"
 #endif
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
@@ -14,6 +16,7 @@
 
 #if defined(__linux__)
 #include <sched.h>
+#include <filesystem>
 #include <fstream>
 #include <set>
 #include <string>
@@ -82,6 +85,43 @@ namespace qcanopy {
             int n = 0;
             std::size_t size = sizeof(n);
             return sysctlbyname("hw.physicalcpu", &n, &size, nullptr, 0) == 0 ? n : 0;
+#else
+            return 0;
+#endif
+        }
+
+        // CPUs allowed by a cgroup CPU quota (ceil(quota / period), tightest over this
+        // process's cgroup and its ancestors), or 0 if there is none or it is unknown.
+        int cgroup_cpu_limit() {
+#if defined(__linux__)
+            int best = 0;
+            const auto take = [&](double quota, double period) {
+                if (quota <= 0 || period <= 0) return;
+                const int cpus = std::max(1, static_cast<int>(std::ceil(quota / period - 1e-9)));
+                best = best ? std::min(best, cpus) : cpus;
+            };
+            // cgroup v2: cpu.max holds "<quota> <period>" or "max <period>".
+            std::ifstream self("/proc/self/cgroup");
+            std::string line, rel;
+            while (std::getline(self, line))
+                if (line.rfind("0::", 0) == 0) rel = line.substr(3);
+            const std::filesystem::path root = "/sys/fs/cgroup";
+            std::filesystem::path dir = root;
+            const std::filesystem::path sub = std::filesystem::path(rel).relative_path();
+            if (!sub.empty()) dir /= sub;
+            for (;;) {
+                std::ifstream f(dir / "cpu.max");
+                std::string quota;
+                double period = 0;
+                if (f >> quota >> period && quota != "max") take(std::atof(quota.c_str()), period);
+                if (dir == root || dir.parent_path() == dir) break;
+                dir = dir.parent_path();
+            }
+            // cgroup v1: cpu.cfs_quota_us is -1 without a limit.
+            std::ifstream q("/sys/fs/cgroup/cpu/cpu.cfs_quota_us"), p("/sys/fs/cgroup/cpu/cpu.cfs_period_us");
+            double quota = 0, period = 0;
+            if (q >> quota && p >> period) take(quota, period);
+            return best;
 #else
             return 0;
 #endif
@@ -249,10 +289,24 @@ namespace qcanopy {
         // 8 threads 3.0-3.5x faster than 1, 16 threads 0.9-1.2x.
         static const int cached = [] {
             const char* env = std::getenv("OMP_NUM_THREADS");
-            if (env && *env) return std::max(1, omp_get_max_threads());
-            const int procs = std::max(1, omp_get_num_procs());
+            if (env && *env) return max_threads();
             const int cores = physical_cores();
-            return cores > 0 ? std::min(cores, procs) : procs;
+            return cores > 0 ? std::min(cores, max_threads()) : max_threads();
+        }();
+        return cached;
+#else
+        return 1;
+#endif
+    }
+
+    int Simulator::max_threads() {
+#ifdef QCANOPY_HAS_OPENMP
+        static const int cached = [] {
+            const char* env = std::getenv("OMP_NUM_THREADS");
+            if (env && *env) return std::max(1, omp_get_max_threads());
+            const int procs = std::max(1, omp_get_num_procs());   // respects the affinity mask
+            const int quota = cgroup_cpu_limit();
+            return quota > 0 ? std::min(procs, quota) : procs;
         }();
         return cached;
 #else

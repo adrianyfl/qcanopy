@@ -101,8 +101,14 @@ namespace qcanopy {
 
         // True if this build has OpenMP.
         static bool built_with_openmp();
+        // The most CPU threads this process should use: OMP_NUM_THREADS if set (batch systems
+        // such as HTCondor set it to the cores requested), else the CPUs it may run on, capped
+        // by a cgroup CPU quota (docker --cpus); 1 without OpenMP. Can be far below
+        // std::thread::hardware_concurrency(), which counts the whole machine.
+        static int max_threads();
         // Threads used for `threads = 0`: OMP_NUM_THREADS if set, else one per physical core
-        // this process may run on (not per hardware thread; see sim.cpp); 1 without OpenMP.
+        // this process may run on (not per hardware thread; see sim.cpp), at most
+        // max_threads(); 1 without OpenMP.
         static int default_threads();
         // What a `threads` argument resolves to: 0 -> default_threads(); 1 without OpenMP.
         static int resolve_threads(int threads);

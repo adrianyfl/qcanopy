@@ -105,7 +105,7 @@ qcanopy check A B [options]
 | `--seed UINT64` | Seed for the random states (default 759) |
 | `--tol X` | Tolerance on the residual norm and phase (default 1e-9) |
 | `--device DEV` | Simulator backend: `auto` (default; the GPU if one is detected and it is predicted faster), `gpu` (fail if none), or `cpu` |
-| `--threads N` | CPU simulator threads: `auto` (default; `OMP_NUM_THREADS` if set, else the calibrated count, else one per physical core) or a number; `1` turns multithreading off, for profiling |
+| `--threads N` | CPU simulator threads: `auto` (default; `OMP_NUM_THREADS` if set, else the calibrated count, else one per physical core, never more than the CPUs this process may use) or a number; `1` turns multithreading off, for profiling |
 | `--profile FILE` / `--no-profile` | Cost model from this [calibration](#qcanopy-calibrate) profile, or the built-in one (default: the saved profile if there is one) |
 | `--rewrite MODE` | Run the rewriter first: `auto` (default), `on` or `off`. `--no-rewrite` is short for `off` |
 | `--rewrite-mode M` | Which prover the rewriter uses; whether it runs is still `--rewrite`. `guided` (default): match both circuit boundaries through fixed equivalence classes of the compact verified catalog. `original`: the original matcher and catalog (same proofs on the benchmark pairs tried, about twice as slow, and a 6 s search on small pairs instead of 0.25 s). `regions`: rewrite B's local DAG regions toward A, then guided cancellation (it left random pairs unproved that the other two prove) |
@@ -275,6 +275,11 @@ on Windows or `~/.config/qcanopy/calibration.json` (`$XDG_CONFIG_HOME`) elsewher
 `check` and `sim` load it from there; `--profile FILE` picks another and `--no-profile`
 ignores it. A profile made on another CPU is ignored with a warning. Run it again after a
 hardware, driver or qcanopy change, with other heavy programs closed (it times wall clock).
+
+Only the CPU threads the process may use are timed: `OMP_NUM_THREADS` if set, else the
+CPUs it may run on (affinity mask), capped by a cgroup CPU quota such as `docker --cpus`.
+On a batch system such as HTCondor, which sets `OMP_NUM_THREADS` to the cores requested,
+run `calibrate` inside the job so the profile matches the slot rather than the whole node.
 
 It does not change the tolerance, the number of input states, or how much time a proof
 is worth: those are statistical or policy choices, the same on every machine.

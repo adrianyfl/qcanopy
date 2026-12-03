@@ -535,6 +535,10 @@ namespace {
         if (!std::getenv("OMP_NUM_THREADS")) {
             CHECK(choose_threads(0, m) == Simulator::resolve_threads(3));
             CHECK(choose_threads(0, CostModel{}) == Simulator::default_threads());
+            // A profile made with more CPUs than this process has is capped, not obeyed.
+            CostModel big;
+            big.threads = 100000;
+            CHECK(choose_threads(0, big) == Simulator::resolve_threads(Simulator::max_threads()));
         }
         // The split size comes from the model too.
         CheckOptions t;

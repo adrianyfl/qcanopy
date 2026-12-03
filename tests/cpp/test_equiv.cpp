@@ -418,6 +418,8 @@ namespace {
         CHECK(parallel.threads() == (Simulator::built_with_openmp() ? 4 : 1));
         CHECK(Simulator::default_threads() >= 1 && Simulator(false).threads() == Simulator::default_threads());
         CHECK(Simulator::resolve_threads(0) == Simulator::default_threads());
+        CHECK(Simulator::max_threads() >= 1 && Simulator::default_threads() <= Simulator::max_threads());
+        CHECK(Simulator::built_with_openmp() || Simulator::max_threads() == 1);
 
         // Inside each gate (from kParallelMinQubits): bit-identical, since no sum is reordered.
         const int n = Simulator::kParallelMinQubits;

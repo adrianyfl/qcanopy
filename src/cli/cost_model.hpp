@@ -53,6 +53,7 @@ namespace qcanopy::cli {
         std::string cpu;              // CPU model name ("" if unknown)
         int logical_cpus = 0;         // hardware threads
         int default_threads = 0;      // Simulator::default_threads() when calibrated
+        int available_threads = 0;    // Simulator::max_threads() when calibrated (0: not recorded)
         std::uint64_t l3_bytes = 0;   // last-level cache, 0 if unknown
         bool openmp = false;
         bool cuda = false;
