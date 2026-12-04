@@ -148,7 +148,8 @@ def main():
         commits[j["job"].get("commit")] += 1
     lines = ["# HTC jobs: hardware", "", "| part | CPU | GPU | jobs |", "|---|---|---|---:|"]
     for (part, cpu, gpu), n in sorted(hosts.items()):
-        flag = " ⚠ not the pinned CPU" if part == "cpu" and settings.get("cpu_model") and cpu != settings["cpu_model"] else ""
+        allowed = settings.get("cpu_models") or ([settings["cpu_model"]] if settings.get("cpu_model") else [])
+        flag = " ⚠ not a pinned CPU" if part == "cpu" and allowed and cpu not in allowed else ""
         lines.append("| {} | {}{} | {} | {} |".format(part, cpu, flag, gpu or "–", n))
     lines += ["", "Commits: " + ", ".join("`{}` ({} job{})".format((c or "?")[:10], n, "" if n == 1 else "s") for c, n in commits.items()), ""]
     if len(commits) > 1:

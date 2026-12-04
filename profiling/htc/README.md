@@ -146,6 +146,13 @@ the earlier QCEC runs.
 
 They are recorded in `settings.json`, and `merge.py` copies them into every merged `run.json`.
 
+**Widening the CPU pin during a run.** If the CPU jobs sit idle, the limit is usually free
+memory: few machines of one model have 72 GB free at once. You can let the idle jobs run on
+other models of the same microarchitecture by editing their `Requirements` (`condor_qedit`). Then
+list every allowed model in `settings.json` as `"cpu_models": [...]`, so that `hosts.md`
+only flags jobs that ran off that list. QCEC and qcanopy still share each job's machine, and
+each job calibrates qcanopy on the machine it runs on.
+
 What the memory cap means for qcanopy:
 
 | | what fits |
