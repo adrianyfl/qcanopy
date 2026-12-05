@@ -114,6 +114,9 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--jobs", nargs="*", default=[], help="job lists (jobs-cpu.txt ...) to check completeness")
     ap.add_argument("--settings", help="settings.json from prepare.py (default: next to the job lists)")
+    ap.add_argument("--qcec-limit", type=float,
+                    help="gate-scaling: count QCEC runs longer than this many seconds as timeouts at it "
+                         "(3600 = qcanopy's limit), whatever kill time the job used")
     args = ap.parse_args()
     out = Path(args.out)
     jobs = read_jobs(args.results)
@@ -131,6 +134,26 @@ def main():
         dest.write_text("".join(l + "\n" for l in missing), encoding="utf-8")
         print("{}: {} of {} jobs done{}".format(jl, len(lines) - len(missing), len(lines),
                                                 "; the rest are in {}".format(dest) if missing else ""))
+
+    # Gate-scaling CPU jobs hold one pair, and QCEC runs first. When its worker died (out of
+    # memory) the record has no time; it is the job's check time minus qcanopy's.
+    estimated = capped = 0
+    for j in jobs.values():
+        if j["job"]["kind"] != "gate-scaling" or j["job"]["part"] != "cpu":
+            continue
+        for r in j["qcec"]:
+            t = qcec_time(r)
+            if t is None and r.get("status") == "error" and "elapsed_s" in j["job"]:
+                t = max(0.0, j["job"]["elapsed_s"] - sum(c.get("wall_s") or 0 for c in j["qcanopy"]))
+                r["wall_s"], r["load_s"], r["wall_s_estimated"] = t, 0.0, True
+                estimated += 1
+            if args.qcec_limit and t is not None and t > args.qcec_limit:
+                r["outcome_uncapped"], r["wall_s_uncapped"] = r["outcome"], t
+                r["outcome"], r["wall_s"], r["load_s"] = "timeout", float(args.qcec_limit), 0.0
+                capped += 1
+    if estimated or capped:
+        print("gate-scaling QCEC: {} times taken from the job's elapsed time, {} runs over {} s counted "
+              "as timeouts".format(estimated, capped, args.qcec_limit))
 
     settings_path = Path(args.settings) if args.settings else (Path(args.jobs[0]).parent / "settings.json"
                                                                 if args.jobs else None)
@@ -171,6 +194,7 @@ def main():
         timeout = next((j["job"]["timeout_s"] for j in kj.values()), 300.0)
         meta = {"kind": kind, "datasets": "htc", "configs": {}, "timeout_s": timeout,
                 "htc": {"settings": settings, "jobs": len(kj),
+                        "qcec_limit_s": args.qcec_limit if kind == "gate-scaling" else None,
                         "hosts": {"{} / {} / {}".format(*k): n for k, n in hosts.items() if k}}}
         names = list(dict.fromkeys(r["config"] for r in crecs))
         meta["configs"] = {n: {"args": [], "label": LABELS.get(n, n)} for n in sorted(names, key=list(LABELS).index)}
