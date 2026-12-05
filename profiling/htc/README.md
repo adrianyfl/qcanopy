@@ -3,6 +3,9 @@
 This runs the same comparison as [`profiling/check`](../check/README.md) (the 1,134
 structured pairs and the 160 gate-scaling pairs), split into HTCondor jobs, with repeats.
 
+**Results:** [`results/20261205-htc`](results/20261205-htc/README.md), the final comparison
+for the report.
+
 ## What a run measures
 
 - **QCEC and qcanopy's CPU configurations run in the same job.** All CPU jobs are pinned to one

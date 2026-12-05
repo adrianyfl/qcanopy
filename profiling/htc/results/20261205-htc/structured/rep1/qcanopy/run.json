@@ -1,0 +1,48 @@
+{
+  "kind": "structured",
+  "datasets": "htc",
+  "configs": {
+    "cpu-1t": {
+      "args": [],
+      "label": "qcanopy CPU 1 thread"
+    },
+    "cpu-omp": {
+      "args": [],
+      "label": "qcanopy CPU OpenMP"
+    },
+    "gpu": {
+      "args": [],
+      "label": "qcanopy CPU+GPU"
+    }
+  },
+  "timeout_s": 300.0,
+  "htc": {
+    "settings": {
+      "commit": "ea5340d5262fa82951cc78279469d3e5b4f32afb",
+      "sif": "/staging/a/aluo27/qcanopy-ea5340d526.sif",
+      "repeats": 3,
+      "memory_gb": 64,
+      "cpus": 16,
+      "cpu_model": "AMD EPYC 7763 64-Core Processor",
+      "jobs": {
+        "jobs-cpu.txt": 750,
+        "jobs-gpu.txt": 390,
+        "jobs-smoke-cpu.txt": 20,
+        "jobs-smoke-gpu.txt": 8
+      },
+      "cpu_models": [
+        "AMD EPYC 7763 64-Core Processor",
+        "AMD EPYC 7513 32-Core Processor",
+        "AMD EPYC 7413 24-Core Processor",
+        "AMD EPYC 7443 24-Core Processor"
+      ]
+    },
+    "jobs": 540,
+    "qcec_limit_s": null,
+    "hosts": {
+      "cpu / AMD EPYC 7763 64-Core Processor / ": 430,
+      "gpu / AMD EPYC 9454 48-Core Processor / NVIDIA L40S": 390
+    }
+  },
+  "repeat": 1
+}
