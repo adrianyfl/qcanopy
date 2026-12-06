@@ -2,16 +2,16 @@
 
 All 88 pairs: 22 random datasets, one per (qubits, gates) point, 4 pairs each; 44 equivalent.
 
-| outcome | QCEC default | qcanopy CPU 1 thread | qcanopy CPU OpenMP |
-|---|---:|---:|---:|
-| correct, exact | 56 | 40 | 47 |
-| correct, 2 random states | 0 | 39 | 38 |
-| wrong verdict | 0 | 1 | 1 |
-| no verdict (gave up early) | 7 | 0 | 0 |
-| timeout (3600 s) | 25 | 0 | 2 |
-| not run yet | 0 | 8 | 0 |
-| **decided correctly** | **56** | **79** | **85** |
-| total time | 28.5 h | 2.0 h | 3.8 h |
+| outcome | QCEC default | qcanopy CPU 1 thread | qcanopy CPU OpenMP | qcanopy CPU+GPU |
+|---|---:|---:|---:|---:|
+| correct, exact | 56 | 40 | 47 | 48 |
+| correct, 2 random states | 0 | 39 | 38 | 39 |
+| wrong verdict | 0 | 1 | 1 | 1 |
+| no verdict (gave up early) | 7 | 0 | 0 | 0 |
+| timeout (3600 s) | 25 | 0 | 2 | 0 |
+| not run yet | 0 | 8 | 0 | 0 |
+| **decided correctly** | **56** | **79** | **85** | **87** |
+| total time | 28.5 h | 2.0 h | 3.8 h | 0.4 h |
 
 "Decided correctly" counts QCEC's matching "probably" verdicts: its simulation checker never proves equivalence, so they are its counterpart of qcanopy's 2-random-state verdicts.
 
@@ -23,6 +23,7 @@ On the pairs both sides decided correctly. Speed-up = QCEC time / qcanopy time (
 |---|---|---:|---:|---:|---:|---:|---:|
 | qcanopy CPU 1 thread | QCEC default | 52 | 40 (77%) | 4.64x | 5.41x | 140 ms | 1.7 s |
 | qcanopy CPU OpenMP | QCEC default | 56 | 39 (70%) | 7.22x | 9.36x | 76 ms | 2.3 s |
+| qcanopy CPU+GPU | QCEC default | 56 | 48 (86%) | 29.01x | 21.47x | 29 ms | 2.3 s |
 
 ## qcanopy configurations, head to head
 
@@ -31,6 +32,8 @@ On the pairs both configurations decided correctly. Speed-up = time of the secon
 | configuration | vs | pairs | faster on | median speed-up | geometric mean | from 1 s: pairs | from 1 s: geometric mean |
 |---|---|---:|---:|---:|---:|---:|---:|
 | qcanopy CPU OpenMP | qcanopy CPU 1 thread | 79 | 68 (86%) | 3.90x | 2.73x | 36 | 6.16x |
+| qcanopy CPU+GPU | qcanopy CPU 1 thread | 79 | 73 (92%) | 7.92x | 7.43x | 36 | 26.21x |
+| qcanopy CPU+GPU | qcanopy CPU OpenMP | 85 | 83 (98%) | 2.31x | 2.95x | 29 | 7.24x |
 
 ## Median time per point
 
@@ -69,6 +72,17 @@ Rows: qubits. Columns: gates per circuit (both circuits of a pair have about tha
 | 24 | 11.7 s | 27.3 s | 74.9 s | 184 s |
 | 28 |  | 411 s |  | 27 min (2/4) |
 
+### qcanopy CPU+GPU
+
+| qubits | 300 gates | 1,000 gates | 3,000 gates | 10,000 gates |
+|---:|---:|---:|---:|---:|
+| 8 | 12 ms | 23 ms | 14 ms | 29 ms |
+| 12 | 12 ms | 16 ms | 31 ms | 82 ms |
+| 16 | 21 ms | 35 ms | 80 ms | 246 ms |
+| 20 | 291 ms | 318 ms | 384 ms | 507 ms (3/4) |
+| 24 | 2.9 s | 4.0 s | 6.6 s | 16.3 s |
+| 28 |  | 60.0 s |  | 227 s |
+
 ## Speed-up over QCEC per point
 
 Median of QCEC time / qcanopy time over the point's pairs both decided (> 1: qcanopy faster). `–`: no pair both decided.
@@ -94,3 +108,14 @@ Median of QCEC time / qcanopy time over the point's pairs both decided (> 1: qca
 | 20 | 0.24x | 673x | – | – |
 | 24 | 0.26x | 20x | – | – |
 | 28 | – | 0.43x | – | – |
+
+### qcanopy CPU+GPU vs QCEC default
+
+| qubits | 300 gates | 1,000 gates | 3,000 gates | 10,000 gates |
+|---:|---:|---:|---:|---:|
+| 8 | 1.8x | 3.8x | 44x | 76x |
+| 12 | 3.6x | 136x | 438x | 642x |
+| 16 | 1.5x | 311x | 6,489x | 4,628x |
+| 20 | 0.3x | 981x | – | – |
+| 24 | 0.87x | 131x | – | – |
+| 28 | – | 3.3x | – | – |

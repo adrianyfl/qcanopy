@@ -9,6 +9,7 @@ Relative spread = (slowest − fastest) / median repeat, over pairs decided corr
 | QCEC default | 0 | 0 | – | – | – |
 | qcanopy CPU 1 thread | 0 | 0 | – | – | – |
 | qcanopy CPU OpenMP | 0 | 0 | – | – | – |
+| qcanopy CPU+GPU | 0 | 0 | – | – | – |
 
 ## midbug
 
@@ -17,6 +18,7 @@ Relative spread = (slowest − fastest) / median repeat, over pairs decided corr
 | QCEC default | 0 | 0 | – | – | – |
 | qcanopy CPU 1 thread | 0 | 0 | – | – | – |
 | qcanopy CPU OpenMP | 0 | 0 | – | – | – |
+| qcanopy CPU+GPU | 0 | 0 | – | – | – |
 
 ## compiled
 
@@ -25,4 +27,5 @@ Relative spread = (slowest − fastest) / median repeat, over pairs decided corr
 | QCEC default | 0 | 0 | – | – | – |
 | qcanopy CPU 1 thread | 0 | 0 | – | – | – |
 | qcanopy CPU OpenMP | 0 | 0 | – | – | – |
+| qcanopy CPU+GPU | 0 | 0 | – | – | – |
 

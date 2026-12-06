@@ -9,6 +9,10 @@
     "cpu-omp": {
       "args": [],
       "label": "qcanopy CPU OpenMP"
+    },
+    "gpu": {
+      "args": [],
+      "label": "qcanopy CPU+GPU"
     }
   },
   "timeout_s": 3600.0,
@@ -33,10 +37,11 @@
         "AMD EPYC 7443 24-Core Processor"
       ]
     },
-    "jobs": 176,
+    "jobs": 198,
     "qcec_limit_s": 3600.0,
     "hosts": {
-      "cpu / AMD EPYC 7763 64-Core Processor / ": 464
+      "cpu / AMD EPYC 7763 64-Core Processor / ": 464,
+      "gpu / AMD EPYC 9454 48-Core Processor / NVIDIA L40S": 58
     }
   },
   "repeats": [
