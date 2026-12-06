@@ -16,6 +16,7 @@ Relative spread = (slowest − fastest) / median repeat, over pairs decided corr
 
 | system | pairs with ≥ 2 repeats | outcome differs | decided in every repeat | median relative spread | 90th percentile |
 |---|---:|---:|---:|---:|---:|
+| QCEC default | 0 | 0 | – | – | – |
 | QCEC simulation checker | 0 | 0 | – | – | – |
 | qcanopy CPU 1 thread | 0 | 0 | – | – | – |
 | qcanopy CPU OpenMP | 0 | 0 | – | – | – |

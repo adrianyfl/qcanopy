@@ -37,10 +37,10 @@
         "AMD EPYC 7443 24-Core Processor"
       ]
     },
-    "jobs": 280,
+    "jobs": 440,
     "qcec_limit_s": 3600.0,
     "hosts": {
-      "cpu / AMD EPYC 7763 64-Core Processor / ": 430,
+      "cpu / AMD EPYC 7763 64-Core Processor / ": 590,
       "gpu / AMD EPYC 9454 48-Core Processor / NVIDIA L40S": 390
     }
   },
