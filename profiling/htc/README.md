@@ -126,7 +126,8 @@ python3 ~/qcanopy/profiling/htc/merge.py results --jobs jobs-cpu.txt jobs-gpu.tx
 ```
 
 The jobs (one per pair, QCEC only, no calibration) take this checkout's `run_shard.py` with
-them and run it against the image's repo.
+them and run it against the image's repo. For the structured series (one job per series, the
+main run's 300 s rules), add `--kind structured`, e.g. `--kind structured --strategy simulation`.
 
 `merge.py` writes, for each kind:
 

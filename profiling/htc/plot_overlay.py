@@ -28,6 +28,7 @@ from matplotlib.lines import Line2D
 # Okabe-Ito hues (colorblind-safe), plus a different marker and dash per system.
 SYSTEMS = [  # key, label, color, marker, dashes
     ("qcec:default", "QCEC default", "#D55E00", "s", None),
+    ("qcec:simulation", "QCEC simulation checker", "#CC79A7", "v", (5, 2)),
     ("cpu-1t", "qcanopy CPU 1 thread", "#56B4E9", "o", (4, 2)),
     ("cpu-omp", "qcanopy CPU OpenMP", "#0072B2", "^", None),
     ("gpu", "qcanopy CPU+GPU", "#009E73", "D", None),
@@ -42,13 +43,15 @@ def load(medians):
     for m in medians:
         for line in open(m / "qcec" / "results.jsonl"):
             r = json.loads(line)
-            if r["strategy"] != "default":
-                continue
+            key = "qcec:" + r["strategy"]
             k = (r["qubits"], r["gates"])
-            n[k] += 1
-            ran["qcec:default"][k] += 1
-            if r["outcome"] == "correct":
-                t["qcec:default"][k].append(r["wall_s"] + (r.get("load_s") or 0))
+            if r["strategy"] == "default":
+                n[k] += 1
+            ran[key][k] += 1
+            # The simulation checker never proves equivalence: its matching "probably" counts.
+            ok = ("correct", "probable") if r["strategy"] == "simulation" else ("correct",)
+            if r["outcome"] in ok:
+                t[key][k].append(r["wall_s"] + (r.get("load_s") or 0))
         for line in open(m / "qcanopy" / "results.jsonl"):
             r = json.loads(line)
             k = (r["qubits"], r["gates"])
@@ -66,11 +69,12 @@ def main():
     ap.add_argument("--title", default="QCEC default vs qcanopy: median time per pair (1 h limit, CHTC)")
     ap.add_argument("--note", help="a footnote under the panels")
     ap.add_argument("--out", type=Path)
+    ap.add_argument("--systems", help="comma-separated subset, e.g. qcec:default,qcec:simulation,cpu-omp,gpu")
     args = ap.parse_args()
     t, ran, n = load(args.median)
     qs = sorted({q for q, _ in n})
     gs = sorted({g for _, g in n})
-    systems = [s for s in SYSTEMS if s[0] in ran]
+    systems = [s for s in SYSTEMS if s[0] in ran and (not args.systems or s[0] in args.systems.split(","))]
 
     cols = 4 if len(qs) > 6 else 3 if len(qs) > 4 else len(qs)
     rows = math.ceil(len(qs) / cols)
@@ -107,7 +111,7 @@ def main():
             ax.text(0.97, 0.03, "qcanopy: equivalent pairs only;\nthe non-equivalent ones need\n"
                     "a 64 GiB state and run out of memory", transform=ax.transAxes, va="bottom", ha="right",
                     fontsize=7, color="#555")
-    lo = min(min(v) for s in t.values() for v in s.values())
+    lo = min(min(v) for key, s in t.items() if key in {x[0] for x in systems} for v in s.values())
     axes.flat[0].set_ylim(lo / 2, LIMIT_S * 2.5)
     axes.flat[0].text(gs[0], LIMIT_S * 1.25, "1 h limit", fontsize=7, color="#777", va="bottom")
     for c in range(cols):   # x labels under the lowest visible panel of each column
