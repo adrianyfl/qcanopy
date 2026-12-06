@@ -554,7 +554,9 @@ def load_systems(run_dir: Path, qcec_path: Path) -> dict[str, Any]:
     gate_scaling = meta.get("kind") == "gate-scaling"
     systems: dict[str, dict[tuple, tuple[str, float | None]]] = collections.OrderedDict()
     ok: dict[str, tuple[str, ...]] = {}
-    strategies = list(dict.fromkeys(r["strategy"] for r in qc))
+    order = list(QCEC_LABELS)
+    strategies = sorted(dict.fromkeys(r["strategy"] for r in qc),
+                        key=lambda s: order.index(s) if s in order else len(order))
     # QCEC's simulation checker never proves equivalence; on the random pairs (where that is
     # the only QCEC run) its matching "probably" verdicts count as decided, like qcanopy's
     # random-state verdicts. On the structured pairs only QCEC's exact verdicts count.
@@ -701,20 +703,21 @@ def grid_sections(S: dict[str, Any]) -> list[str]:
         w("")
 
     w("## Speed-up over QCEC per point\n")
-    w(f"Median of QCEC time / qcanopy time over the point's pairs both decided (> 1: qcanopy "
-      f"faster), against {names[0]}. `–`: no pair both decided.\n")
-    for a in names[nq:]:
-        w(f"### {a}\n")
-        w(head)
-        w(rule)
-        for q in qs:
-            cells = []
-            for g in gs:
-                sp = [systems[names[0]][k][1] / systems[a][k][1] for k in at[(q, g)]
-                      if decided(a, k) and decided(names[0], k)]
-                cells.append(fmt_x(statistics.median(sp)) if sp else "–")
-            w(f"| {q} | " + " | ".join(cells) + " |")
-        w("")
+    w("Median of QCEC time / qcanopy time over the point's pairs both decided (> 1: qcanopy "
+      "faster). `–`: no pair both decided.\n")
+    for ref in names[:nq]:
+        for a in names[nq:]:
+            w(f"### {a} vs {ref}\n")
+            w(head)
+            w(rule)
+            for q in qs:
+                cells = []
+                for g in gs:
+                    sp = [systems[ref][k][1] / systems[a][k][1] for k in at[(q, g)]
+                          if decided(a, k) and decided(ref, k)]
+                    cells.append(fmt_x(statistics.median(sp)) if sp else "–")
+                w(f"| {q} | " + " | ".join(cells) + " |")
+            w("")
     return L
 
 
@@ -823,7 +826,7 @@ def plot_gate_scaling(S: dict[str, Any], out_dir: Path, plt: Any) -> Path:
     gs = sorted({info[k]["gates"] for k in pairs})
     ramp = colormaps["Blues"]
     color = {q: ramp(0.35 + 0.65 * i / max(1, len(qs) - 1)) for i, q in enumerate(qs)}
-    cols = 2 if len(names) > 2 else len(names)
+    cols = 3 if len(names) > 4 else 2 if len(names) > 2 else len(names)
     rows = -(-len(names) // cols)
     fig, axes = plt.subplots(rows, cols, figsize=(5.2 * cols, 4.2 * rows), sharex=True, sharey=True, squeeze=False)
     for ax in axes.flat[len(names):]:

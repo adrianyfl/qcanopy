@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import json
 import multiprocessing as mp
 import os
@@ -46,7 +47,8 @@ from pathlib import Path
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
-REPO = HERE.parents[1]
+# QCANOPY_REPO: a newer copy of this script, sent with the job, run against the image's repo.
+REPO = Path(os.environ.get("QCANOPY_REPO") or HERE.parents[1])
 sys.path.insert(0, str(REPO / "profiling" / "check"))
 sys.path.insert(0, str(REPO / "profiling" / "qcec"))
 import check_profile as cp  # noqa: E402
@@ -57,6 +59,7 @@ QCEC_STRATEGIES = {
     "gate-scaling": {"simulation": {"run_alternating_checker": False, "run_construction_checker": False,
                                     "run_simulation_checker": True, "run_zx_checker": False}},
 }
+ALL_QCEC = {**QCEC_STRATEGIES["structured"], **QCEC_STRATEGIES["gate-scaling"]}
 QCANOPY_CONFIGS = {"cpu": ("cpu-1t", "cpu-omp"), "gpu": ("gpu",)}
 SKIP_AFTER_TIMEOUTS = 2
 
@@ -147,6 +150,9 @@ def main() -> None:
     ap.add_argument("--qcec-timeout", type=float, help="QCEC kill time (default 460 s structured, 43200 s gate-scaling)")
     ap.add_argument("--qcanopy", default=str(REPO / "build" / "src" / "cli" / "qcanopy"))
     ap.add_argument("--profile", help="use this calibration profile instead of calibrating here")
+    ap.add_argument("--qcec-strategy", action="append", choices=sorted(ALL_QCEC),
+                    help="QCEC configuration to run instead of the kind's own (repeatable)")
+    ap.add_argument("--no-qcanopy", action="store_true", help="QCEC only: no calibration, no qcanopy")
     args = ap.parse_args()
 
     out = Path(args.out)
@@ -178,6 +184,8 @@ def main() -> None:
         "timeout_s": timeout, "qcec_timeout_s": [qcec_coop, qcec_hard],
         "commit": commit_file.read_text().strip() if commit_file.exists() else cp.git_info().get("commit"),
         "versions": versions, "host": cp.host_info(),
+        "run_shard_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+        "qcec_strategies": args.qcec_strategy, "no_qcanopy": args.no_qcanopy,
         "machine_ad": condor_ad("_CONDOR_MACHINE_AD", ("Machine", "CpuModel", "Microarch", "TotalCpus",
                                                        "TotalMemory", "GPUs_DeviceName", "GPUs_DriverVersion",
                                                        "GPUs_GlobalMemoryMb", "OpSysAndVer")),
@@ -190,15 +198,19 @@ def main() -> None:
           f"{threads} threads, memory cap {args.memory_gb} GB, cgroup {meta['cgroup_memory_max']}", flush=True)
 
     # Calibrate here, inside the job's allotment, unless a profile was given.
-    if args.profile:
+    if args.no_qcanopy:
+        profile = None
+    elif args.profile:
         profile = out / "calibration.json"
         profile.write_bytes(Path(args.profile).read_bytes())
     else:
         profile = cp.calibrate(binary, out)
     systems: list[tuple[str, str, Any]] = []   # (tool, name, options or args)
     if args.part == "cpu":
-        systems += [("qcec", s, {**o, "nthreads": threads}) for s, o in QCEC_STRATEGIES[args.kind].items()]
-    for name in QCANOPY_CONFIGS[args.part]:
+        strategies = ({s: ALL_QCEC[s] for s in args.qcec_strategy} if args.qcec_strategy
+                      else QCEC_STRATEGIES[args.kind])
+        systems += [("qcec", s, {**o, "nthreads": threads}) for s, o in strategies.items()]
+    for name in () if args.no_qcanopy else QCANOPY_CONFIGS[args.part]:
         a = [str(profile) if x == "{profile}" else x for x in cp.CONFIG_SETS["omp"][name]["args"]]
         systems.append(("qcanopy", name, a))
     tiny = out / "warmup.qasm"   # a shard's own smallest pair can be 28 qubits

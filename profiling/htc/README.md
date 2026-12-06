@@ -111,6 +111,22 @@ python3 ~/qcanopy/profiling/htc/merge.py results --jobs jobs-cpu.txt jobs-gpu.tx
 
   Or copy `merged/` to your own machine and run the same command there.
 
+**5. More QCEC configurations on the gate-scaling pairs (optional).** The CPU jobs run only
+QCEC's simulation checker on the random pairs. To add its default configuration, as one more
+system next to the earlier results, without a new image:
+
+```sh
+cd ~/qcanopy && git pull && cd ~/qcanopy-htc
+python3 ~/qcanopy/profiling/htc/add_qcec_run.py            # --strategy default, --qcec-timeout 3600
+condor_submit qcec-default-big.sub && condor_submit qcec-default-small.sub
+# when they're done, merge with their job lists added:
+python3 ~/qcanopy/profiling/htc/merge.py results --jobs jobs-cpu.txt jobs-gpu.txt \
+    jobs-qcec-default-big.txt jobs-qcec-default-small.txt --out merged --qcec-limit 3600
+```
+
+The jobs (one per pair, QCEC only, no calibration) take this checkout's `run_shard.py` with
+them and run it against the image's repo.
+
 `merge.py` writes, for each kind:
 
 | path | contents |
