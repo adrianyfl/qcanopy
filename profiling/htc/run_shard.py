@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Run one shard of the qcanopy vs MQT QCEC comparison on one HTCondor execute point.
 
-    run_shard.py --kind structured|gate-scaling --part cpu|gpu --shard ID --repeat R
+    run_shard.py --kind structured|gate-scaling|deep|midbug|compiled --part cpu|gpu --shard ID --repeat R
                  --datasets DIR --out DIR [--memory-gb 64] [--max-qubits N]
 
 A shard is the unit of one job (profiling/htc/prepare.py writes the job lists):
   structured     one series (suite/family/variant), every size, so the series rules still apply
   gate-scaling   cpu: one pair ("dataset/case-id"); gpu: one dataset (its 4 pairs)
+  deep, midbug, compiled   the stress test (make_stress.py, STRESS.md): as gate-scaling
 
 Parts:
   cpu   QCEC (structured: default and no_zx; gate-scaling: the simulation checker) and qcanopy's
@@ -60,6 +61,7 @@ QCEC_STRATEGIES = {
                                     "run_simulation_checker": True, "run_zx_checker": False}},
 }
 ALL_QCEC = {**QCEC_STRATEGIES["structured"], **QCEC_STRATEGIES["gate-scaling"]}
+KINDS = ("structured", "gate-scaling", "deep", "midbug", "compiled")
 QCANOPY_CONFIGS = {"cpu": ("cpu-1t", "cpu-omp"), "gpu": ("gpu",)}
 SKIP_AFTER_TIMEOUTS = 2
 
@@ -138,7 +140,7 @@ def run_qcec(a: Path, b: Path, options: dict, coop: float, hard: float, mem_gb: 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--kind", choices=("structured", "gate-scaling"), required=True)
+    ap.add_argument("--kind", choices=KINDS, required=True)
     ap.add_argument("--part", choices=("cpu", "gpu"), required=True)
     ap.add_argument("--shard", required=True)
     ap.add_argument("--repeat", type=int, default=0)
@@ -153,6 +155,9 @@ def main() -> None:
     ap.add_argument("--qcec-strategy", action="append", choices=sorted(ALL_QCEC),
                     help="QCEC configuration to run instead of the kind's own (repeatable)")
     ap.add_argument("--no-qcanopy", action="store_true", help="QCEC only: no calibration, no qcanopy")
+    ap.add_argument("--no-qcec", action="store_true", help="qcanopy only")
+    ap.add_argument("--configs", help="qcanopy configurations to run, comma-separated, in this order "
+                                      "(default: cpu-1t,cpu-omp for --part cpu, gpu for --part gpu)")
     args = ap.parse_args()
 
     out = Path(args.out)
@@ -173,7 +178,7 @@ def main() -> None:
         versions = {"mqt.qcec": mqt.qcec.__version__, "mqt.core": mqt.core.__version__}
     except ImportError:
         versions = {}
-    if args.part == "cpu" and not versions:
+    if args.part == "cpu" and not versions and not args.no_qcec:
         sys.exit("mqt.qcec is not installed (run inside the qcanopy container)")
     commit_file = REPO / "COMMIT"
     meta: dict[str, Any] = {
@@ -185,7 +190,8 @@ def main() -> None:
         "commit": commit_file.read_text().strip() if commit_file.exists() else cp.git_info().get("commit"),
         "versions": versions, "host": cp.host_info(),
         "run_shard_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
-        "qcec_strategies": args.qcec_strategy, "no_qcanopy": args.no_qcanopy,
+        "qcec_strategies": args.qcec_strategy, "no_qcanopy": args.no_qcanopy, "no_qcec": args.no_qcec,
+        "configs": args.configs,
         "machine_ad": condor_ad("_CONDOR_MACHINE_AD", ("Machine", "CpuModel", "Microarch", "TotalCpus",
                                                        "TotalMemory", "GPUs_DeviceName", "GPUs_DriverVersion",
                                                        "GPUs_GlobalMemoryMb", "OpSysAndVer")),
@@ -206,11 +212,12 @@ def main() -> None:
     else:
         profile = cp.calibrate(binary, out)
     systems: list[tuple[str, str, Any]] = []   # (tool, name, options or args)
-    if args.part == "cpu":
+    if args.part == "cpu" and not args.no_qcec:
         strategies = ({s: ALL_QCEC[s] for s in args.qcec_strategy} if args.qcec_strategy
-                      else QCEC_STRATEGIES[args.kind])
+                      else QCEC_STRATEGIES.get(args.kind, {"default": {}}))
         systems += [("qcec", s, {**o, "nthreads": threads}) for s, o in strategies.items()]
-    for name in () if args.no_qcanopy else QCANOPY_CONFIGS[args.part]:
+    configs = args.configs.split(",") if args.configs else QCANOPY_CONFIGS[args.part]
+    for name in () if args.no_qcanopy else configs:
         a = [str(profile) if x == "{profile}" else x for x in cp.CONFIG_SETS["omp"][name]["args"]]
         systems.append(("qcanopy", name, a))
     tiny = out / "warmup.qasm"   # a shard's own smallest pair can be 28 qubits
@@ -227,7 +234,7 @@ def main() -> None:
         r = cp.run_qcanopy(binary, tiny, tiny, ["--device", "gpu", "--profile", str(profile)], 60, None)
         if r["status"] != "ok" or (r.get("result") or {}).get("device") != "gpu":
             sys.exit(f"no usable GPU in this job: {r.get('error') or r.get('result')}")
-    if args.part == "cpu":
+    if args.part == "cpu" and not args.no_qcec:
         qp._prepare_warmup()
 
     # Per system and series: (qubits -> timeouts) and the size limit after which to skip.

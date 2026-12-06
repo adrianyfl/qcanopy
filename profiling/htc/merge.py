@@ -3,8 +3,8 @@
 
     python3 profiling/htc/merge.py RESULTS_DIR --out MERGED [--jobs jobs-cpu.txt jobs-gpu.txt]
 
-RESULTS_DIR holds the NAME.tar.gz files the jobs returned. For each kind (structured,
-gate-scaling) MERGED gets:
+RESULTS_DIR holds the NAME.tar.gz files the jobs returned. For each kind (structured, gate-scaling,
+and the stress test's deep, midbug, compiled) MERGED gets:
   KIND/median/qcec/results.jsonl, KIND/median/qcanopy/{run.json,results.jsonl}
       one record per pair and system: of the repeats with the most common outcome, the one
       with the median time, plus "repeats_wall_s" and "repeats_outcomes" from all repeats
@@ -115,7 +115,7 @@ def main():
     ap.add_argument("--jobs", nargs="*", default=[], help="job lists (jobs-cpu.txt ...) to check completeness")
     ap.add_argument("--settings", help="settings.json from prepare.py (default: next to the job lists)")
     ap.add_argument("--qcec-limit", type=float,
-                    help="gate-scaling: count QCEC runs longer than this many seconds as timeouts at it "
+                    help="all but structured: count QCEC runs longer than this many seconds as timeouts at it "
                          "(3600 = qcanopy's limit), whatever kill time the job used")
     args = ap.parse_args()
     out = Path(args.out)
@@ -135,11 +135,11 @@ def main():
         print("{}: {} of {} jobs done{}".format(jl, len(lines) - len(missing), len(lines),
                                                 "; the rest are in {}".format(dest) if missing else ""))
 
-    # Gate-scaling CPU jobs hold one pair, and QCEC runs first. When its worker died (out of
-    # memory) the record has no time; it is the job's check time minus qcanopy's.
+    # Gate-scaling (and stress-test) CPU jobs hold one pair, and QCEC runs first. When its worker
+    # died (out of memory) the record has no time; it is the job's check time minus qcanopy's.
     estimated = capped = 0
     for j in jobs.values():
-        if j["job"]["kind"] != "gate-scaling" or j["job"]["part"] != "cpu":
+        if j["job"]["kind"] == "structured" or j["job"]["part"] != "cpu":
             continue
         for r in j["qcec"]:
             t = qcec_time(r)
@@ -184,7 +184,9 @@ def main():
               "Relative spread = (slowest − fastest) / median repeat, over pairs decided correctly in every "
               "repeat. \"Outcome differs\": pairs whose repeats didn't all end the same way (e.g. a "
               "timeout in one repeat).", ""]
-    for kind in ("structured", "gate-scaling"):
+    kinds = ["structured", "gate-scaling", "deep", "midbug", "compiled"]
+    kinds += sorted({j["job"]["kind"] for j in jobs.values()} - set(kinds))
+    for kind in kinds:
         kj = {n: j for n, j in jobs.items() if j["job"]["kind"] == kind}
         if not kj:
             continue
@@ -194,7 +196,7 @@ def main():
         timeout = next((j["job"]["timeout_s"] for j in kj.values()), 300.0)
         meta = {"kind": kind, "datasets": "htc", "configs": {}, "timeout_s": timeout,
                 "htc": {"settings": settings, "jobs": len(kj),
-                        "qcec_limit_s": args.qcec_limit if kind == "gate-scaling" else None,
+                        "qcec_limit_s": args.qcec_limit if kind != "structured" else None,
                         "hosts": {"{} / {} / {}".format(*k): n for k, n in hosts.items() if k}}}
         names = list(dict.fromkeys(r["config"] for r in crecs))
         meta["configs"] = {n: {"args": [], "label": LABELS.get(n, n)} for n in sorted(names, key=list(LABELS).index)}

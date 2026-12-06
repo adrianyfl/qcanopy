@@ -551,7 +551,7 @@ def load_systems(run_dir: Path, qcec_path: Path) -> dict[str, Any]:
     qc = [json.loads(l) for l in Path(qcec_path).read_text().splitlines() if l.strip()]
     cp = load(run_dir)
     meta = json.loads((Path(run_dir) / "run.json").read_text())
-    gate_scaling = meta.get("kind") == "gate-scaling"
+    gate_scaling = meta.get("kind", "gate-scaling") != "structured"   # random pairs, incl. the stress kinds
     systems: dict[str, dict[tuple, tuple[str, float | None]]] = collections.OrderedDict()
     ok: dict[str, tuple[str, ...]] = {}
     order = list(QCEC_LABELS)
@@ -564,7 +564,9 @@ def load_systems(run_dir: Path, qcec_path: Path) -> dict[str, Any]:
     for strat in strategies:
         label = QCEC_LABELS.get(strat, f"QCEC {strat}")
         systems[label] = {(r["dataset"], r["case_id"]): unify_qcec(r) for r in qc if r["strategy"] == strat}
-        ok[label] = qcec_ok
+        # Only the simulation checker's "probably" is a verdict; from the default configuration
+        # it is the ZX checker's "couldn't prove it", left when the run stops.
+        ok[label] = qcec_ok if strat == "simulation" else ("exact",)
     for name, c in load_configs(meta).items():
         systems[c["label"]] = {(r["dataset"], r["case_id"]): unify_qcanopy(r) for r in cp if r["config"] == name}
         ok[c["label"]] = DECIDED
@@ -591,7 +593,8 @@ def compare(run_dir: Path, qcec_path: Path, out_path: Path | None) -> str:
     datasets = {k[0] for k in pairs}
     if gate_scaling:
         w(f"All {len(pairs)} pairs: {len(datasets)} random datasets, one per (qubits, gates) point, "
-          f"{len(pairs) // max(1, len(datasets))} pairs each, half of them equivalent.\n")
+          f"{len(pairs) // max(1, len(datasets))} pairs each; "
+          f"{sum(1 for k in pairs if info[k].get('expected') == 'equivalent')} equivalent.\n")
     else:
         w(f"All {len(pairs)} pairs ({len(datasets)} datasets x 3: one equivalent, two non-equivalent).\n")
     w("| outcome | " + " | ".join(names) + " |")

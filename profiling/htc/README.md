@@ -4,7 +4,8 @@ This runs the same comparison as [`profiling/check`](../check/README.md) (the 1,
 structured pairs and the 160 gate-scaling pairs), split into HTCondor jobs, with repeats.
 
 **Results:** [`results/20261205-htc`](results/20261205-htc/README.md), the final comparison
-for the report.
+for the report. **Stress test** (pairs that aren't QCEC's best case, larger gate counts):
+[`STRESS.md`](STRESS.md).
 
 ## What a run measures
 
@@ -147,6 +148,9 @@ them and run it against the image's repo.
 | `merge.py` | combines the jobs; completeness, hosts, repeats |
 | `templates/*.sub` | the submit files `prepare.py` fills in |
 | `inputs/datasets-*.tar.gz` | the pairs: the QCEC runs' own copies of `20261126-164522-structured` and `20261114-033901-gate-scaling-nolimit` |
+| `add_qcec_run.py` | adds a QCEC-only run of the gate-scaling pairs (step 5) |
+| `make_stress.py`, `prepare_stress.py`, `inputs/stress/` | the stress test ([`STRESS.md`](STRESS.md)) |
+| `plot_overlay.py` | gate-scaling figure: QCEC default and qcanopy on shared axes, one panel per qubit count |
 
 `profiling/qcec/qcec_profile.py` is a copy of the QCEC profiler from branch `profile/mqt-qcec`
 (`cb1c4cd`). `run_shard.py` uses its worker and record format, so the QCEC records match
