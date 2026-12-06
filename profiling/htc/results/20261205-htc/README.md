@@ -130,7 +130,8 @@ QCEC's time / qcanopy's time on pairs both decided (> 1×: qcanopy faster):
 
 Time-per-point tables and speed-ups per (qubits, gates):
 [`gate-scaling/median/qcanopy/compare.md`](gate-scaling/median/qcanopy/compare.md). The
-main figure is `gate-scaling/median/qcanopy/time_vs_gates.png`.
+main figure is `gate-scaling/median/qcanopy/time_vs_gates.png`; `time_vs_gates_overlay.png` puts
+QCEC default and qcanopy on the same axes, one panel per qubit count.
 
 ## How much the runs vary
 

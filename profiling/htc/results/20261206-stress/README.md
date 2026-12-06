@@ -89,6 +89,8 @@ deviation near 1. QCEC timed out on this pair.
 |---|---|
 | `KIND/median/qcanopy/compare.md` | full tables: outcomes, median time per (qubits, gates), speed-ups per point |
 | `KIND/median/qcanopy/time_vs_gates.png` | median time against gate count, one panel per system |
+| `midbug/…/time_vs_gates_overlay.png`, `compiled/…/time_vs_gates_overlay.png` | **the main figures**: QCEC default and qcanopy on shared axes, one panel per qubit count; a cross on the 1 h line marks points where a system decided no pair |
+| `deep/…/time_vs_gates_overlay_100-100k.png` | the random pairs from 100 to 100,000 gates: the main run's gate-scaling pairs plus `deep` |
 | `KIND/median/{qcec,qcanopy}/results.jsonl` | one record per pair and system |
 | `hosts.md` | machines and commit |
 | `missing-jobs-stress-gpu.txt` | the 58 GPU jobs, which didn't run in time |
