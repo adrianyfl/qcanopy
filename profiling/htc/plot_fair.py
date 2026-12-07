@@ -120,8 +120,8 @@ def overlay_cactus(data, out):
         axes[0].text(0.99, 0.03, "QCEC simulation checker: not run on these pairs", transform=axes[0].transAxes,
                      ha="right", fontsize=8, color="#777")
     else:
-        axes[0].text(0.99, 0.03, "QCEC simulation checker here: local run (Ryzen 7 9700X,\n16 threads, "
-                     "12 GB cap), not CHTC", transform=axes[0].transAxes, ha="right", fontsize=8, color="#777")
+        axes[0].text(0.99, 0.03, "QCEC simulation checker: separate CHTC run, same CPU model,\n16 cores, "
+                     "300 s limit, 1 repeat", transform=axes[0].transAxes, ha="right", fontsize=8, color="#777")
     handles, labels = [], []
     for ax in axes:
         for h, l in zip(*ax.get_legend_handles_labels()):
@@ -135,9 +135,10 @@ def overlay_cactus(data, out):
     fig.suptitle("Pairs decided correctly within a time budget (CHTC, 16 cores; qcanopy CPU = OpenMP, GPU = L40S)",
                  fontsize=12)
     fig.text(0.01, 0.01, "Structured: 1,134 pairs of compiled benchmark circuits, 300 s limit; qcanopy can't take "
-             "circuits over 32 qubits (330 pairs). Random: 160 generator pairs, 1 h limit. QCEC simulation checker: "
-             "matching \"probably\" verdicts count (it never proves equivalence).", fontsize=8, color="#555")
-    fig.tight_layout(rect=(0, 0.03, 1, 0.88))
+             "circuits over 32 qubits (330 pairs). Random: 160 generator pairs, 1 h limit.\nQCEC simulation checker: "
+             "matching \"probably\" verdicts count (it never proves equivalence); \"probably equivalent\" on a "
+             "non-equivalent pair counts as not decided.", fontsize=8, color="#555")
+    fig.tight_layout(rect=(0, 0.05, 1, 0.88))
     fig.savefig(out, dpi=150)
     plt.close(fig)
 
@@ -331,7 +332,7 @@ def main():
     ap.add_argument("--stress", type=Path, default=HERE / "results" / "20261206-stress")
     ap.add_argument("--out", type=Path, default=HERE / "results" / "figures")
     ap.add_argument("--structured-sim", type=Path,
-                    default=HERE / "results" / "20261206-structured-sim-local" / "structured" / "median" / "qcec"
+                    default=HERE / "results" / "20261206-structured-sim" / "structured" / "median" / "qcec"
                     / "results.jsonl", help="QCEC simulation checker on the structured pairs (if present)")
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
@@ -344,8 +345,10 @@ def main():
                 r = json.loads(l)
                 if r["strategy"] == "simulation":
                     t = (r.get("wall_s") or 0) + (r.get("load_s") or 0)
+                    # QCEC has no cooperative limit (killed at 460 s): past the 300 s limit is a timeout
+                    ok = r["outcome"] in ("correct", "probable") and t <= limit
                     sysd["qcec:simulation"][(r["dataset"], r["case_id"])] = (
-                        r["outcome"] in ("correct", "probable"), t, r["outcome"])
+                        ok, t, r["outcome"] if t <= limit else "timeout")
         data.append((title, sysd, qubits, limit))
     decided_vs_time(data, args.out / "decided_vs_time.png")
     head_to_head(data, args.out / "head_to_head.png")
